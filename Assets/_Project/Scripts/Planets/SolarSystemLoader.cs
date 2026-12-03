@@ -54,7 +54,9 @@ public static class SolarSystemLoader
         {
             color = new Color(1f, 0.85f, 0.5f),
             rotationPeriod = 25.05 * 24.0 * 3600.0,
-            axialTilt = 7.25
+            axialTilt = 7.25,
+            kind = BodyKind.Star
+
         });
 
         foreach (var p in planets)
@@ -99,7 +101,8 @@ public static class SolarSystemLoader
             {
                 color = new Color(0.7f, 0.7f, 0.7f),
                 rotationPeriod = MoonRotHours * 3600.0,
-                axialTilt = MoonTiltDeg
+                axialTilt = MoonTiltDeg,
+                kind = BodyKind.Moon
             };
         }
 

@@ -2,150 +2,132 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// Оскулирующая орбита: эллипс или гипербола из текущих r и v относительно главного тела.
-// Меняешь массу или скорость — линия перестраивается мгновенно.
 [DefaultExecutionOrder(100)]
 public class OrbitRenderer : MonoBehaviour
 {
-    public static CelestialBody Highlight;   // выбранное тело, его орбита ярче
+    public static CelestialBody Highlight;     // выставляет BodyInspector
 
     public SimulationManager sim;
     public bool showOrbits = true;
     public float widthFactor = 0.003f;
     public float alpha = 0.35f;
-    public float opacityMul = 1f;            // множитель прозрачности для слайдера HUD
+    [Range(0.1f, 3f)] public float opacityMul = 1f;   // слайдер в HUD
     public Color tint = new Color(0.60f, 0.65f, 0.70f);
 
     const double UnitsPerKm = 0.001;
-    const int Seg = 4096;
+    const int SegPlanet = 8192;
+    const int SegMoon = 720;
 
-    class Orbit { public LineRenderer lr; public Transform root; public Color baseColor; }
-    readonly Dictionary<CelestialBody, Orbit> orbits = new Dictionary<CelestialBody, Orbit>();
-    readonly Vector3[] pts = new Vector3[Seg];
-    readonly double[] cosT = new double[Seg], sinT = new double[Seg];
-    Material mat;
-    int syncedVersion = -1;
-
-    void Awake()
+    class Orbit
     {
-        for (int k = 0; k < Seg; k++)
-        {
-            double a = k / (double)Seg * 2 * System.Math.PI;
-            cosT[k] = System.Math.Cos(a); sinT[k] = System.Math.Sin(a);
-        }
+        public CelestialBody body, center;
+        public LineRenderer lr;
+        public Color baseColor;
     }
 
-    Orbit Create(CelestialBody b)
+    readonly Dictionary<CelestialBody, Orbit> orbits = new Dictionary<CelestialBody, Orbit>();
+    readonly List<CelestialBody> dead = new List<CelestialBody>();
+    Material mat;
+
+    void Create(CelestialBody b)
     {
+        var center = sim.FindPrimary(b);
+        if (center == null) return;
+
+        bool isMoonLike = center != sim.Bodies[0];
+        int seg = isMoonLike ? SegMoon : SegPlanet;
+
+        Vector3d rel = b.position - center.position;
+        Vector3d vr = b.velocity - center.velocity;
+        double r = rel.Magnitude;
+        if (r <= 0) return;
+
+        // Плоскость орбиты по моменту импульса (для тел, созданных пользователем, она может быть наклонной)
+        Vector3d h = Vector3d.Cross(rel, vr);
+        if (h.SqrMagnitude < 1e-12) h = new Vector3d(0, 1, 0);
+        Vector3d e1 = rel.Normalized;
+        Vector3d e2 = Vector3d.Cross(h.Normalized, e1);
+
         var go = new GameObject(b.name + "Orbit");
         var lr = go.AddComponent<LineRenderer>();
         lr.useWorldSpace = false;
+        lr.loop = true;
         lr.alignment = LineAlignment.View;
-        lr.numCornerVertices = 0;
+        lr.positionCount = seg;
+        lr.numCornerVertices = 4;
         lr.sharedMaterial = mat;
         lr.startWidth = lr.endWidth = 1f;
-        return new Orbit { lr = lr, root = go.transform, baseColor = Color.Lerp(b.color, tint, 0.55f) };
+
+        var pts = new Vector3[seg];
+        for (int k = 0; k < seg; k++)
+        {
+            double a = k / (double)seg * 2 * System.Math.PI;
+            Vector3d p = (e1 * System.Math.Cos(a) + e2 * System.Math.Sin(a)) * (r * UnitsPerKm);
+            pts[k] = p.ToVector3();
+        }
+        lr.SetPositions(pts);
+
+        orbits[b] = new Orbit
+        {
+            body = b, center = center, lr = lr,
+            baseColor = Color.Lerp(b.color, tint, 0.55f)
+        };
     }
 
-    void Sync()
+    public void Overview()
     {
-        var present = new HashSet<CelestialBody>(sim.Bodies);
-        var dead = new List<CelestialBody>();
-        foreach (var kv in orbits) if (!present.Contains(kv.Key)) dead.Add(kv.Key);
-        foreach (var b in dead) { Destroy(orbits[b].root.gameObject); orbits.Remove(b); }
-        for (int i = 1; i < sim.Bodies.Length; i++)
-            if (!orbits.ContainsKey(sim.Bodies[i])) orbits[sim.Bodies[i]] = Create(sim.Bodies[i]);
-    }
-
-    int ComputeOrbit(CelestialBody b, out CelestialBody primary, out bool closed)
-    {
-        closed = true;
-        primary = sim.FindPrimary(b);
-        if (primary == null) return 0;
-
-        Vector3d r = b.position - primary.position;
-        Vector3d v = b.velocity - primary.velocity;
-        double rm = r.Magnitude;
-        double mu = Constants.G * (primary.mass + b.mass);
-        Vector3d h = Vector3d.Cross(r, v);
-        double h2 = h.SqrMagnitude;
-        if (rm <= 0 || h2 < 1e-10 * mu * rm) return 0;      // чисто радиальное падение
-
-        Vector3d ev = Vector3d.Cross(v, h) / mu - r / rm;   // вектор эксцентриситета
-        double e = ev.Magnitude, p = h2 / mu;
-        Vector3d P = e > 1e-6 ? ev / e : r / rm;
-        Vector3d Q = Vector3d.Cross(h / System.Math.Sqrt(h2), P);
-        closed = e < 1.0;
-
-        if (closed)
-        {
-            for (int k = 0; k < Seg; k++)
-            {
-                double rr = p / (1.0 + e * cosT[k]);
-                pts[k] = ((P * (rr * cosT[k]) + Q * (rr * sinT[k])) * UnitsPerKm).ToVector3();
-            }
-            return Seg;
-        }
-
-        // Гипербола/парабола: рисуем до расстояния 30 * текущего
-        double cosMax = System.Math.Max(-1.0, System.Math.Min(1.0, (p / (rm * 30.0) - 1.0) / e));
-        double nuMax = System.Math.Acos(cosMax);
-        for (int k = 0; k < Seg; k++)
-        {
-            double nu = -nuMax + 2.0 * nuMax * k / (Seg - 1);
-            double c = System.Math.Cos(nu), s = System.Math.Sin(nu);
-            double rr = p / (1.0 + e * c);
-            pts[k] = ((P * (rr * c) + Q * (rr * s)) * UnitsPerKm).ToVector3();
-        }
-        return Seg;
+        var sun = sim.Bodies[0];
+        double h = 0;
+        foreach (var b in sim.Bodies)
+            h = System.Math.Max(h, (b.position - sun.position).Magnitude);
+        h *= 1.15;
+        sim.spaceCamera.position = sun.position + new Vector3d(0, h, -h * 0.35);
+        sim.spaceCamera.LookAt(sun.position);
     }
 
     void Update()
     {
         if (sim == null || sim.Bodies == null) return;
         if (mat == null) mat = new Material(Shader.Find("SolarSys/OrbitLine"));
-        if (syncedVersion != sim.Version) { Sync(); syncedVersion = sim.Version; }
-
         if (Keyboard.current != null && Keyboard.current.oKey.wasPressedThisFrame)
             showOrbits = !showOrbits;
 
-        Vector3d camPos = sim.spaceCamera.position;
-        foreach (var b in sim.Bodies)
+        var bodies = sim.Bodies;
+
+        // Убираем орбиты удалённых тел (и тел, чей центр удалён: они пересоздадутся)
+        dead.Clear();
+        foreach (var kv in orbits)
+            if (System.Array.IndexOf(bodies, kv.Key) < 0 || System.Array.IndexOf(bodies, kv.Value.center) < 0)
+                dead.Add(kv.Key);
+        foreach (var b in dead) { Destroy(orbits[b].lr.gameObject); orbits.Remove(b); }
+
+        // Новые тела (включая созданные пользователем); ударники орбит не получают
+        for (int i = 1; i < bodies.Length; i++)
         {
-            if (!orbits.TryGetValue(b, out var o)) continue;
+            var b = bodies[i];
+            if (b.kind == BodyKind.Impactor || orbits.ContainsKey(b)) continue;
+            Create(b);
+        }
 
-            CelestialBody primary = null; bool closed = true; int n = 0;
-            if (showOrbits) n = ComputeOrbit(b, out primary, out closed);
+        Vector3d cam = sim.spaceCamera.position;
+        foreach (var o in orbits.Values)
+        {
+            if (o.lr.gameObject.activeSelf != showOrbits) o.lr.gameObject.SetActive(showOrbits);
+            if (!showOrbits) continue;
 
-            bool on = n > 0;
-            if (o.root.gameObject.activeSelf != on) o.root.gameObject.SetActive(on);
-            if (!on) continue;
+            o.lr.transform.position = ((o.center.position - cam) * UnitsPerKm).ToVector3();
 
-            o.lr.loop = closed;
-            o.lr.positionCount = n;
-            o.lr.SetPositions(pts);
-            o.root.position = ((primary.position - camPos) * UnitsPerKm).ToVector3();
-
-            double d = (b.position - camPos).Magnitude * UnitsPerKm;
-            o.lr.widthMultiplier = Mathf.Max(0.02f, (float)(d * widthFactor));
-
-            Color c = o.baseColor;
-            c.a = (b == Highlight ? 0.95f : alpha) * opacityMul;
+            bool hl = ReferenceEquals(Highlight, o.body);
+            Color c = hl ? new Color(0.3f, 0.9f, 1f, 0.9f)
+                         : new Color(o.baseColor.r, o.baseColor.g, o.baseColor.b, Mathf.Clamp01(alpha * opacityMul));
             o.lr.startColor = o.lr.endColor = c;
+
+            double d = (o.body.position - cam).Magnitude * UnitsPerKm;
+            o.lr.widthMultiplier = Mathf.Max(0.02f, (float)(d * widthFactor)) * (hl ? 2f : 1f);
         }
     }
 
-    // Публичный: вызывается чипом «Обзор системы» из HUD
-    public void Overview()
-    {
-        var sun = sim.Bodies[0];
-        double h = 0;
-        foreach (var b in sim.Bodies) h = System.Math.Max(h, (b.position - sun.position).Magnitude);
-        h *= 1.15;
-        sim.spaceCamera.position = sun.position + new Vector3d(0, h, -h * 0.35);
-        sim.spaceCamera.LookAt(sun.position);
-    }
-
+    // Кнопки слева сохранены: BodyInspector.OverUI учитывает эту область (y 125..200)
     void OnGUI()
     {
         float s = Mathf.Max(0.5f, Screen.height / 1080f);

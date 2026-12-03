@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using System.Collections.Generic;
 
 public class SimulationManager : MonoBehaviour
 {
@@ -16,6 +17,19 @@ public class SimulationManager : MonoBehaviour
     public bool useTestGrid = true;
 
     const double UnitsPerKm = 0.001;
+    public event System.Action<ImpactEvent> OnImpact;
+    public double SimTime => simTime;
+
+    [Header("Столкновения")]
+    public bool autoSlowMo = true;
+    public double slowMoFloor = 30.0;     // с/с, минимум при замедлении
+    public double slowMoWindow = 4.0;     // реальных секунд на финальный подлёт
+
+    int presetIdx = 2, impactorCount;
+    float launchSpeed = 20f, launchAngle = 45f, startDistR = 12f;
+    double tcMin = double.PositiveInfinity, effTimeScale;
+    ImpactEvent lastImpact; bool hasImpact;
+    static string[] presetNames;
 
     [Header("Время")]
     public IntegratorType integratorType = IntegratorType.Leapfrog;
@@ -71,49 +85,50 @@ public class SimulationManager : MonoBehaviour
 
     // ===================== Визуалы =====================
     void CreateVisuals()
-    {
-        for (int i = 0; i < Bodies.Length; i++)
-        {
-            var b = Bodies[i];
-            var go = new GameObject();
-            go.AddComponent<MeshFilter>().sharedMesh = GetUnitSphereMesh();
-            go.AddComponent<MeshRenderer>();
-            go.name = b.name + "Visual";
-            Destroy(go.GetComponent<Collider>());
-            go.transform.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
+{
+    for (int i = 0; i < Bodies.Length; i++) CreateVisual(Bodies[i], i == 0);
+}
 
-            var r = go.GetComponent<MeshRenderer>();
-            if (i == 0)
-            {
-                r.material = new Material(sunMaterial);
-                r.shadowCastingMode = ShadowCastingMode.Off;
-                r.receiveShadows = false;
-            }
-            else if (b.name == "Earth" && earthMaterial != null)
-            {
-                r.material = new Material(earthMaterial);
-            }
-            else
-            {
-                var m = new Material(planetMaterial);
-                if (useTestGrid)
-                {
-                    m.SetColor("_BaseColor", Color.white);
-                    m.SetTexture("_BaseMap", MakeGridTexture(b.color));
-                }
-                else
-                {
-                    m.SetColor("_BaseColor", b.color);
-                }
-                r.material = m;
-            }
-            b.visual = go.transform;
-        }
+void CreateVisual(CelestialBody b, bool isSun)
+{
+    var go = new GameObject(b.name + "Visual");
+    go.AddComponent<MeshFilter>().sharedMesh = GetUnitSphereMesh();
+    var r = go.AddComponent<MeshRenderer>();
+    go.transform.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
+
+    if (isSun)
+    {
+        r.sharedMaterial = sunMaterial;
+        r.shadowCastingMode = ShadowCastingMode.Off;
+        r.receiveShadows = false;
     }
+    else if (b.kind == BodyKind.Impactor)
+    {
+        var m = new Material(planetMaterial);
+        m.SetColor("_BaseColor", b.color);
+        r.material = m;
+    }
+    else if (b.name == "Earth" && earthMaterial != null)
+    {
+        r.material = new Material(earthMaterial);
+    }
+    else
+    {
+        var m = new Material(planetMaterial);
+        if (useTestGrid)
+        {
+            m.SetColor("_BaseColor", Color.white);
+            m.SetTexture("_BaseMap", MakeGridTexture(b.color));
+        }
+        else m.SetColor("_BaseColor", b.color);
+        r.material = m;
+    }
+    b.visual = go.transform;
+}
 
     static Mesh unitSphereMesh;
 
-    static Mesh GetUnitSphereMesh(int widthSeg = 96, int heightSeg = 48)
+    public static Mesh GetUnitSphereMesh(int widthSeg = 96, int heightSeg = 48)
     {
         if (unitSphereMesh != null) return unitSphereMesh;
 
@@ -383,30 +398,152 @@ public class SimulationManager : MonoBehaviour
 
     // ===================== Основной цикл =====================
     void Update()
+{
+    if (integrator == null) return;
+    if (integrator.Name != integratorType.ToString()) SetIntegrator(integratorType);
+
+    // Автозамедление перед ударом
+    tcMin = CollisionSystem.TimeToNextImpact(Bodies);
+    effTimeScale = timeScale;
+    if (autoSlowMo && !double.IsInfinity(tcMin))
+        effTimeScale = System.Math.Min(timeScale, System.Math.Max(slowMoFloor, tcMin / slowMoWindow));
+
+    double remaining = effTimeScale * Time.deltaTime;
+    int guard = 0;
+    while (remaining > 1e-6 && guard++ < maxStepsPerFrame)
     {
-        if (integrator == null) return;
-        if (integrator.Name != integratorType.ToString()) SetIntegrator(integratorType);
-
-        double advance = timeScale * Time.deltaTime;
-        if (advance > 0)
-        {
-            int steps = Mathf.Clamp((int)System.Math.Ceiling(advance / maxStepSeconds), 1, maxStepsPerFrame);
-            double dt = advance / steps;
-            for (int i = 0; i < steps; i++) integrator.Step(Bodies, dt);
-            simTime += advance;
-            HandleCollisions();
-        }
-
-        if (followIndex >= 0)
-        {
-            Vector3d p = Bodies[followIndex].position;
-            spaceCamera.position += p - lastFollowPos;
-            lastFollowPos = p;
-        }
-        spaceCamera.Tick(Bodies);
-        UpdateVisuals();
+        double dt = System.Math.Min(remaining, maxStepSeconds);
+        dt = CollisionSystem.PlanStep(Bodies, dt, out int ci, out int cj);
+        integrator.Step(Bodies, dt);
+        simTime += dt;
+        remaining -= dt;
+        if (ci >= 0) HandleCollision(ci, cj);
     }
 
+    if (followIndex >= 0)
+    {
+        Vector3d p = Bodies[followIndex].position;
+        spaceCamera.position += p - lastFollowPos;
+        lastFollowPos = p;
+    }
+    spaceCamera.Tick(Bodies);
+    UpdateVisuals();
+}
+
+    void HandleCollision(int i, int j)
+{
+    var followed = followIndex >= 0 ? Bodies[followIndex] : null;
+    var ev = CollisionSystem.Resolve(Bodies[i], Bodies[j]);
+    RemoveBody(ev.projectile);
+
+    if (followed != null)
+    {
+        followIndex = System.Array.IndexOf(Bodies, followed == ev.projectile ? ev.target : followed);
+        if (followIndex >= 0) lastFollowPos = Bodies[followIndex].position;
+    }
+    initialEnergy = Gravity.TotalEnergy(Bodies);   // слияние неупругое: переопределяем базу дрейфа
+    lastImpact = ev; hasImpact = true;
+    OnImpact?.Invoke(ev);
+}
+
+void RemoveBody(CelestialBody b)
+{
+    b.alive = false;
+    if (b.visual != null) Destroy(b.visual.gameObject);
+    var list = new List<CelestialBody>(Bodies);
+    list.Remove(b);
+    Bodies = list.ToArray();
+}
+
+CelestialBody SpawnImpactor(ImpactorPreset p, string name, Vector3d pos, Vector3d vel)
+{
+    double mass = p.density * 4.0 / 3.0 * System.Math.PI * System.Math.Pow(p.radiusKm * 1000.0, 3);
+    var b = new CelestialBody(name, mass, p.radiusKm, pos, vel) { kind = BodyKind.Impactor, color = p.color };
+    var list = new List<CelestialBody>(Bodies) { b };
+    Bodies = list.ToArray();
+    CreateVisual(b, false);
+    initialEnergy = Gravity.TotalEnergy(Bodies);
+    return b;
+}
+
+void LaunchImpactor()
+{
+    var pr = ImpactorPreset.All[presetIdx];
+    int t = (followIndex >= 0 && Bodies[followIndex].kind != BodyKind.Impactor)
+        ? followIndex : System.Array.FindIndex(Bodies, x => x.name == "Earth");
+    var tb = Bodies[t];
+    double R = tb.radius, G = Constants.G;
+    double D = startDistR * R;
+
+    // Направление подхода: 70° от направления на Солнце, чуть сверху
+    Vector3d toSun = Bodies[0].position - tb.position;
+    double az = (toSun.SqrMagnitude > 0 ? System.Math.Atan2(toSun.z, toSun.x) : 0.0) + 70.0 * System.Math.PI / 180.0;
+    Vector3d a = new Vector3d(System.Math.Cos(az), 0.3, System.Math.Sin(az)).Normalized;
+    Vector3d lat = Vector3d.Cross(a, new Vector3d(0, 1, 0)).Normalized;
+
+    // Прицельный параметр из сохранения момента импульса (гравитационная фокусировка учтена)
+    double vInf = launchSpeed;
+    double vImp = System.Math.Sqrt(vInf * vInf + 2 * G * tb.mass / R);
+    double v0 = System.Math.Sqrt(vInf * vInf + 2 * G * tb.mass / D);
+    double cosTheta = System.Math.Cos(launchAngle * System.Math.PI / 180.0);
+    double b0 = R * vImp * cosTheta / v0;
+
+    Vector3d pos = tb.position + a * D + lat * b0;
+    Vector3d vel = tb.velocity - a * v0;
+    SpawnImpactor(pr, $"Impactor {++impactorCount}", pos, vel);
+
+    timeScale = System.Math.Max(60.0, D / v0 / 8.0);   // подлёт ~8 реальных секунд
+    SetFollow(t);
+    spaceCamera.position = tb.position + a * (R * 2.6) + lat * (R * 3.0);
+    spaceCamera.LookAt(tb.position + a * (R * 0.9));
+}
+
+void DrawCollisionGUI(float s)
+{
+    if (presetNames == null)
+    {
+        presetNames = new string[ImpactorPreset.All.Length];
+        for (int i = 0; i < presetNames.Length; i++) presetNames[i] = ImpactorPreset.All[i].name;
+    }
+
+    // Маркеры ударников
+    foreach (var b in Bodies)
+    {
+        if (b.kind != BodyKind.Impactor || b.visual == null) continue;
+        Vector3 sp = cam.WorldToScreenPoint(b.visual.position);
+        if (sp.z <= 0) continue;
+        float x = sp.x / s, y = (Screen.height - sp.y) / s;
+        double dcam = (b.position - spaceCamera.position).Magnitude;
+        GUI.Box(new Rect(x - 7, y - 7, 14, 14), GUIContent.none);
+        GUI.Label(new Rect(x + 12, y - 10, 320, 22), $"{b.name}  {dcam:N0} км");
+    }
+
+    GUILayout.BeginArea(new Rect(10, 205, 300, 560), GUI.skin.box);
+    GUILayout.Label("Столкновение (цель — тело, за которым следует камера)");
+    presetIdx = GUILayout.SelectionGrid(presetIdx, presetNames, 1);
+    GUILayout.Label($"Скорость на бесконечности: {launchSpeed:F0} км/с");
+    launchSpeed = GUILayout.HorizontalSlider(launchSpeed, 3f, 72f);
+    GUILayout.Label($"Угол к горизонту: {launchAngle:F0}°");
+    launchAngle = GUILayout.HorizontalSlider(launchAngle, 5f, 90f);
+    GUILayout.Label($"Старт с расстояния: {startDistR:F0} радиусов");
+    startDistR = GUILayout.HorizontalSlider(startDistR, 4f, 40f);
+    autoSlowMo = GUILayout.Toggle(autoSlowMo, " Замедление перед ударом");
+    if (GUILayout.Button("Запустить")) LaunchImpactor();
+
+    if (!double.IsInfinity(tcMin))
+        GUILayout.Label($"До удара: {tcMin:N0} с   (темп ×{effTimeScale:N0} с/с)");
+    if (hasImpact)
+    {
+        var e = lastImpact;
+        GUILayout.Label(
+            $"Удар: {e.projectile.name} → {e.target.name}\n" +
+            $"v = {e.speed:F1} км/с, угол {e.angleDeg:F0}°\n" +
+            $"E = {e.energyJ:E2} Дж (≈{e.tntMegatons:E2} Мт TNT)\n" +
+            $"Кратер: {(e.craterKm > 0 ? e.craterKm.ToString("F1") + " км" : "—")}\n" +
+            $"E / U_связи = {e.bindingRatio:E2}\n{e.regime}");
+    }
+    GUILayout.EndArea();
+}
     void UpdateVisuals()
     {
         double minSurf = double.MaxValue;
@@ -422,6 +559,7 @@ public class SimulationManager : MonoBehaviour
             Vector3d rel = (Bodies[i].position - spaceCamera.position) * UnitsPerKm;
             Bodies[i].visual.position = rel.ToVector3();
             Bodies[i].visual.rotation = BodyRotation(Bodies[i]);
+            Bodies[i].visual.localScale = Vector3.one * (float)(2 * Bodies[i].radius * UnitsPerKm);
         }
         spaceCamera.transform.position = Vector3.zero;
 
