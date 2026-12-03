@@ -1,5 +1,20 @@
 using UnityEngine;
 
+public struct ImpactEvent
+{
+    public CelestialBody target, projectile;
+    public Vector3d point;       // км, точка удара на поверхности цели
+    public Vector3d normal;      // единичная нормаль (от центра цели)
+    public double speed;         // км/с, относительная
+    public double angleDeg;      // к горизонту, 90 = отвесно
+    public double energyJ;
+    public double tntMegatons;
+    public double craterKm;      // конечный диаметр, 0 если поверхности нет
+    public double fireballKm;    // радиус огненного шара (оценка)
+    public double bindingRatio;  // E / U_связи цели
+    public string regime;
+}
+
 public struct ImpactorPreset
 {
     public string name;

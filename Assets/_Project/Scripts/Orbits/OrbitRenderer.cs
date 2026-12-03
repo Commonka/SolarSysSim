@@ -2,16 +2,17 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+// Круговые орбиты вокруг главного тела; пересоздаются при изменении списка тел.
 [DefaultExecutionOrder(100)]
 public class OrbitRenderer : MonoBehaviour
 {
-    public static CelestialBody Highlight;     // выставляет BodyInspector
+    public static CelestialBody Highlight;   // выставляет BodyInspector при выделении
 
     public SimulationManager sim;
     public bool showOrbits = true;
     public float widthFactor = 0.003f;
     public float alpha = 0.35f;
-    [Range(0.1f, 3f)] public float opacityMul = 1f;   // слайдер в HUD
+    public float opacityMul = 1f;            // слайдер «Прозрачность орбит» в HUD
     public Color tint = new Color(0.60f, 0.65f, 0.70f);
 
     const double UnitsPerKm = 0.001;
@@ -24,31 +25,26 @@ public class OrbitRenderer : MonoBehaviour
         public LineRenderer lr;
         public Color baseColor;
     }
-
-    readonly Dictionary<CelestialBody, Orbit> orbits = new Dictionary<CelestialBody, Orbit>();
-    readonly List<CelestialBody> dead = new List<CelestialBody>();
+    readonly List<Orbit> orbits = new List<Orbit>();
     Material mat;
+    int syncedVersion = -1;
 
-    void Create(CelestialBody b)
+    void Start()
     {
-        var center = sim.FindPrimary(b);
-        if (center == null) return;
+        mat = new Material(Shader.Find("SolarSys/OrbitLine"));
+    }
 
-        bool isMoonLike = center != sim.Bodies[0];
-        int seg = isMoonLike ? SegMoon : SegPlanet;
+    CelestialBody FindEarth() => System.Array.Find(sim.Bodies, b => b.name == "Earth");
 
-        Vector3d rel = b.position - center.position;
-        Vector3d vr = b.velocity - center.velocity;
-        double r = rel.Magnitude;
+    void CreateOrbit(CelestialBody body, CelestialBody earth)
+    {
+        bool isMoon = earth != null && (body.kind == BodyKind.Moon || body.name == "Moon");
+        var center = isMoon ? earth : sim.Bodies[0];
+        int seg = isMoon ? SegMoon : SegPlanet;
+        double r = (body.position - center.position).Magnitude;
         if (r <= 0) return;
 
-        // Плоскость орбиты по моменту импульса (для тел, созданных пользователем, она может быть наклонной)
-        Vector3d h = Vector3d.Cross(rel, vr);
-        if (h.SqrMagnitude < 1e-12) h = new Vector3d(0, 1, 0);
-        Vector3d e1 = rel.Normalized;
-        Vector3d e2 = Vector3d.Cross(h.Normalized, e1);
-
-        var go = new GameObject(b.name + "Orbit");
+        var go = new GameObject(body.name + "Orbit");
         var lr = go.AddComponent<LineRenderer>();
         lr.useWorldSpace = false;
         lr.loop = true;
@@ -62,16 +58,47 @@ public class OrbitRenderer : MonoBehaviour
         for (int k = 0; k < seg; k++)
         {
             double a = k / (double)seg * 2 * System.Math.PI;
-            Vector3d p = (e1 * System.Math.Cos(a) + e2 * System.Math.Sin(a)) * (r * UnitsPerKm);
-            pts[k] = p.ToVector3();
+            pts[k] = new Vector3(
+                (float)(System.Math.Cos(a) * r * UnitsPerKm), 0,
+                (float)(System.Math.Sin(a) * r * UnitsPerKm));
         }
         lr.SetPositions(pts);
 
-        orbits[b] = new Orbit
+        orbits.Add(new Orbit
         {
-            body = b, center = center, lr = lr,
-            baseColor = Color.Lerp(b.color, tint, 0.55f)
-        };
+            body = body,
+            center = center,
+            lr = lr,
+            baseColor = Color.Lerp(body.color, tint, 0.55f)
+        });
+    }
+
+    // Добавляет орбиты новым телам и убирает линии удалённых
+    void Sync()
+    {
+        var earth = FindEarth();
+
+        for (int i = orbits.Count - 1; i >= 0; i--)
+        {
+            var o = orbits[i];
+            if (System.Array.IndexOf(sim.Bodies, o.body) < 0 ||
+                System.Array.IndexOf(sim.Bodies, o.center) < 0)
+            {
+                if (o.lr != null) Destroy(o.lr.gameObject);
+                orbits.RemoveAt(i);
+            }
+        }
+
+        for (int i = 1; i < sim.Bodies.Length; i++)
+        {
+            var body = sim.Bodies[i];
+            if (body.kind == BodyKind.Impactor) continue;
+            bool exists = false;
+            foreach (var o in orbits) if (ReferenceEquals(o.body, body)) { exists = true; break; }
+            if (!exists) CreateOrbit(body, earth);
+        }
+
+        syncedVersion = sim.Version;
     }
 
     public void Overview()
@@ -89,45 +116,32 @@ public class OrbitRenderer : MonoBehaviour
     {
         if (sim == null || sim.Bodies == null) return;
         if (mat == null) mat = new Material(Shader.Find("SolarSys/OrbitLine"));
+        if (syncedVersion != sim.Version) Sync();
+
         if (Keyboard.current != null && Keyboard.current.oKey.wasPressedThisFrame)
             showOrbits = !showOrbits;
 
-        var bodies = sim.Bodies;
-
-        // Убираем орбиты удалённых тел (и тел, чей центр удалён: они пересоздадутся)
-        dead.Clear();
-        foreach (var kv in orbits)
-            if (System.Array.IndexOf(bodies, kv.Key) < 0 || System.Array.IndexOf(bodies, kv.Value.center) < 0)
-                dead.Add(kv.Key);
-        foreach (var b in dead) { Destroy(orbits[b].lr.gameObject); orbits.Remove(b); }
-
-        // Новые тела (включая созданные пользователем); ударники орбит не получают
-        for (int i = 1; i < bodies.Length; i++)
-        {
-            var b = bodies[i];
-            if (b.kind == BodyKind.Impactor || orbits.ContainsKey(b)) continue;
-            Create(b);
-        }
-
         Vector3d cam = sim.spaceCamera.position;
-        foreach (var o in orbits.Values)
+        foreach (var o in orbits)
         {
-            if (o.lr.gameObject.activeSelf != showOrbits) o.lr.gameObject.SetActive(showOrbits);
-            if (!showOrbits) continue;
+            bool on = showOrbits && o.body.alive && o.center.alive;
+            if (o.lr.gameObject.activeSelf != on) o.lr.gameObject.SetActive(on);
+            if (!on) continue;
 
             o.lr.transform.position = ((o.center.position - cam) * UnitsPerKm).ToVector3();
 
-            bool hl = ReferenceEquals(Highlight, o.body);
-            Color c = hl ? new Color(0.3f, 0.9f, 1f, 0.9f)
-                         : new Color(o.baseColor.r, o.baseColor.g, o.baseColor.b, Mathf.Clamp01(alpha * opacityMul));
-            o.lr.startColor = o.lr.endColor = c;
-
             double d = (o.body.position - cam).Magnitude * UnitsPerKm;
+            bool hl = ReferenceEquals(Highlight, o.body);
             o.lr.widthMultiplier = Mathf.Max(0.02f, (float)(d * widthFactor)) * (hl ? 2f : 1f);
+
+            Color c = hl
+                ? new Color(0.3f, 0.9f, 1f, 0.9f)
+                : new Color(o.baseColor.r, o.baseColor.g, o.baseColor.b, Mathf.Clamp01(alpha * opacityMul));
+            o.lr.startColor = o.lr.endColor = c;
         }
     }
 
-    // Кнопки слева сохранены: BodyInspector.OverUI учитывает эту область (y 125..200)
+    // Кнопки слева: BodyInspector.OverUI учитывает эту область (y 125..200)
     void OnGUI()
     {
         float s = Mathf.Max(0.5f, Screen.height / 1080f);
