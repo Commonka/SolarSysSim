@@ -27,8 +27,8 @@ public class ImpactEffects : MonoBehaviour
         if (body.visual == null) return;
 
         float R = (float)body.radius;
-        float craterAng = Mathf.Clamp((float)(ev.craterKm * 0.5 / R), 0.012f, 1.2f);
-        float fireAng = Mathf.Clamp((float)(ev.fireballKm / R), 0.04f, 1.4f);
+        float craterAng = Mathf.Clamp((float)(ev.craterKm * 0.5 / R), 0.012f, 0.3f);
+        float fireAng = Mathf.Clamp((float)(ev.fireballKm / R), 0.04f, 0.5f);
         Vector3 nLocal = body.visual.InverseTransformDirection(ev.normal.ToVector3()).normalized;
 
         // Оболочка: вспышка, ударная волна, шрам, расплав

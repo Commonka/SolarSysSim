@@ -413,6 +413,7 @@ public class HudController : MonoBehaviour
             ApplyStars();
         });
         Chip(row, "Замедление перед ударом", _ => sim.autoSlowMo = !sim.autoSlowMo, () => sim.autoSlowMo);
+        Chip(row, "Завершить слияние", _ => sim.FinishGiant());
 
         impactLabel = L("", 13, Txt);
         impactLabel.style.whiteSpace = WhiteSpace.Normal;

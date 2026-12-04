@@ -23,13 +23,14 @@ public class SimulationManager : MonoBehaviour
 
     [Header("Столкновения")]
     public bool autoSlowMo = true;
-    public double slowMoFloor = 30.0;   // с/с, минимум при замедлении
-    public double slowMoWindow = 4.0;   // реальных секунд на финальный подлёт
+    public double slowMoFloor = 30.0;
+    public double slowMoWindow = 4.0;
+    public bool useContactSim = true;    // гигантские удары с вдавливанием, трещинами и осколками
 
     const double UnitsPerKm = 0.001;
 
     public CelestialBody[] Bodies { get; private set; }
-    public int Version { get; private set; }               // растёт при добавлении/удалении тел
+    public int Version { get; private set; }
     public double SimTime => simTime;
     public int FollowIndex => followIndex;
     public double EnergyDrift
@@ -49,6 +50,7 @@ public class SimulationManager : MonoBehaviour
 
     Camera cam;
     IIntegrator integrator;
+    ContactSim contact;
     double simTime, initialEnergy;
     int followIndex = -1;
     int impactorCount;
@@ -72,6 +74,12 @@ public class SimulationManager : MonoBehaviour
         spaceCamera.position = earth.position + new Vector3d(-25000, 8000, 0);
         spaceCamera.LookAt(earth.position);
         SetFollow(earthIdx);
+    }
+
+    void OnDestroy()
+    {
+        contact?.Dispose();
+        CollisionSystem.ClearContact();
     }
 
     void RemoveDrift()
@@ -139,7 +147,6 @@ public class SimulationManager : MonoBehaviour
         Version++;
     }
 
-    // Меняли массу/скорость вручную: сбрасываем базу дрейфа энергии
     public void NotifyChanged() { initialEnergy = Gravity.TotalEnergy(Bodies); }
 
     public void ApplyScale(CelestialBody b)
@@ -147,7 +154,6 @@ public class SimulationManager : MonoBehaviour
         if (b.visual != null) b.visual.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
     }
 
-    // Нагрев: для звёзд меняет цвета шейдера Sun, для остальных даёт свечение раскалённого тела
     public void ApplyThermal(CelestialBody b)
     {
         if (b.visual == null) return;
@@ -174,7 +180,6 @@ public class SimulationManager : MonoBehaviour
         }
     }
 
-    // Тело, в сфере Хилла которого находится объект; иначе центральное тело
     public CelestialBody FindPrimary(CelestialBody b) => b == Bodies[0] ? null : FindPrimary(b.position, b.mass, b);
 
     public CelestialBody FindPrimary(Vector3d pos, double mass, CelestialBody exclude)
@@ -209,7 +214,7 @@ public class SimulationManager : MonoBehaviour
         if (isRootSun || b.isStar)
         {
             r.sharedMaterial = isRootSun ? sunMaterial : new Material(sunMaterial);
-            r.shadowCastingMode = ShadowCastingMode.Off;   // иначе звезда затенит планеты
+            r.shadowCastingMode = ShadowCastingMode.Off;
             r.receiveShadows = false;
         }
         else if (b.kind == BodyKind.Impactor || b.isUser)
@@ -321,11 +326,12 @@ public class SimulationManager : MonoBehaviour
         if (integrator == null || Bodies == null) return;
         if (integrator.Name != integratorType.ToString()) SetIntegrator(integratorType);
 
-        // Автозамедление перед ударом
         TimeToImpact = CollisionSystem.TimeToNextImpact(Bodies);
         EffectiveTimeScale = timeScale;
         if (autoSlowMo && !double.IsInfinity(TimeToImpact))
             EffectiveTimeScale = Math.Min(timeScale, Math.Max(slowMoFloor, TimeToImpact / slowMoWindow));
+        if (contact != null && contact.NeedsSlow)
+            EffectiveTimeScale = Math.Min(EffectiveTimeScale, contact.RecommendedTimeScale);
 
         double remaining = EffectiveTimeScale * Time.deltaTime;
         int guard = 0;
@@ -336,6 +342,18 @@ public class SimulationManager : MonoBehaviour
             integrator.Step(Bodies, dt);
             simTime += dt;
             remaining -= dt;
+
+            if (contact != null)
+            {
+                var res = contact.Advance(dt);
+                if (res == ContactSim.Result.Merge) MergeContact();
+                else if (res == ContactSim.Result.Separated)
+                {
+                    contact.OnSeparated();
+                    CollisionSystem.ClearContact();
+                }
+                if (contact != null && contact.Finished) EndContact();
+            }
             if (ci >= 0) HandleCollision(ci, cj);
         }
 
@@ -347,13 +365,23 @@ public class SimulationManager : MonoBehaviour
         }
         spaceCamera.Tick(Bodies);
         UpdateVisuals();
+        contact?.Present(spaceCamera.position);
     }
 
     void HandleCollision(int i, int j)
     {
+        var A = Bodies[i]; var B = Bodies[j];
+        var tg = A.mass >= B.mass ? A : B;
+        var pg = ReferenceEquals(tg, A) ? B : A;
+
+        bool useContact = contact == null && useContactSim && ContactSim.ShouldUse(tg, pg);
+        Debug.Log($"Столкновение {tg.name} + {pg.name}: solid {tg.IsSolid}/{pg.IsSolid}, " +
+                  $"отношение радиусов {pg.radius / tg.radius:F2}, путь = {(useContact ? "вдавливание и осколки" : "простое слияние")}");
+        if (useContact) { StartContact(tg, pg); return; }
+
         var followed = followIndex >= 0 ? Bodies[followIndex] : null;
         var ev = CollisionSystem.Resolve(Bodies[i], Bodies[j]);
-        RemoveBody(ev.projectile);   // сам пересчитает followIndex и базу энергии
+        RemoveBody(ev.projectile);
 
         if (followed == ev.projectile) SetFollow(Array.IndexOf(Bodies, ev.target));
         else if (followIndex >= 0) lastFollowPos = Bodies[followIndex].position;
@@ -361,6 +389,40 @@ public class SimulationManager : MonoBehaviour
         LastImpact = ev; HasImpact = true;
         OnImpact?.Invoke(ev);
     }
+
+    void StartContact(CelestialBody t, CelestialBody p)
+    {
+        var ev = CollisionSystem.Describe(t, p);
+        ev.regime = "Гигантский удар: вдавливание, трещины, осколки";
+        LastImpact = ev; HasImpact = true;
+        contact = new ContactSim(this, t, p);
+        SetFollow(Array.IndexOf(Bodies, t));
+    }
+
+    void MergeContact()
+    {
+        var a = contact.a; var b = contact.b;
+        var followed = followIndex >= 0 ? Bodies[followIndex] : null;
+        contact.BeforeMerge();
+        CollisionSystem.Merge(a, b);
+        contact.AfterMerge();
+        CollisionSystem.ClearContact();
+        RemoveBody(b);
+        if (followed == b) SetFollow(Array.IndexOf(Bodies, a));
+        else if (followIndex >= 0) lastFollowPos = Bodies[followIndex].position;
+    }
+
+    void EndContact()
+    {
+        contact.Dispose();
+        contact = null;
+        CollisionSystem.ClearContact();
+        NotifyChanged();
+        Version++;
+    }
+
+    // Кнопка HUD «Завершить слияние»
+    public void FinishGiant() { contact?.ForceEnd(); }
 
     // Floating origin: камера в нуле, всё считается относительно неё в double
     void UpdateVisuals()
@@ -377,7 +439,7 @@ public class SimulationManager : MonoBehaviour
         {
             var b = Bodies[i];
             if (b.visual == null) continue;
-            Vector3d rel = (b.position - spaceCamera.position) * UnitsPerKm;
+            Vector3d rel = (b.position + b.visualOffset - spaceCamera.position) * UnitsPerKm;
             b.visual.position = rel.ToVector3();
             b.visual.rotation = BodyRotation(b);
             b.visual.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
@@ -413,7 +475,6 @@ public class SimulationManager : MonoBehaviour
         return b;
     }
 
-    // Цель: тело, за которым следует камера (если это не ударник), иначе Земля
     public void LaunchImpactor(int presetIdx, double vInf, double angleDeg, double startDistR)
     {
         var pr = ImpactorPreset.All[Mathf.Clamp(presetIdx, 0, ImpactorPreset.All.Length - 1)];
@@ -429,7 +490,6 @@ public class SimulationManager : MonoBehaviour
         Vector3d a = new Vector3d(Math.Cos(az), 0.3, Math.Sin(az)).Normalized;
         Vector3d lat = Vector3d.Cross(a, new Vector3d(0, 1, 0)).Normalized;
 
-        // Прицельный параметр из сохранения момента импульса (гравитационная фокусировка учтена)
         double vImp = Math.Sqrt(vInf * vInf + 2 * G * tb.mass / R);
         double v0 = Math.Sqrt(vInf * vInf + 2 * G * tb.mass / D);
         double b0 = R * vImp * Math.Cos(angleDeg * Math.PI / 180.0) / v0;
@@ -438,7 +498,7 @@ public class SimulationManager : MonoBehaviour
         Vector3d vel = tb.velocity - a * v0;
         SpawnImpactor(pr, $"Impactor {++impactorCount}", pos, vel);
 
-        timeScale = Math.Max(60.0, D / v0 / 8.0);   // подлёт ~8 реальных секунд
+        timeScale = Math.Max(60.0, D / v0 / 8.0);
         SetFollow(Array.IndexOf(Bodies, tb));
         spaceCamera.position = tb.position + a * (R * 2.6) + lat * (R * 3.0);
         spaceCamera.LookAt(tb.position + a * (R * 0.9));
@@ -447,6 +507,8 @@ public class SimulationManager : MonoBehaviour
     public string ImpactStatus()
     {
         var sb = new System.Text.StringBuilder();
+        if (contact != null)
+            sb.AppendLine($"Слияние: {contact.PhaseText}, обломков {contact.DebrisCount}");
         if (!double.IsInfinity(TimeToImpact))
             sb.AppendLine($"До удара: {TimeToImpact:N0} с (темп ×{EffectiveTimeScale:N0})");
         if (HasImpact)
@@ -464,7 +526,6 @@ public class SimulationManager : MonoBehaviour
         return sb.ToString();
     }
 
-    // Маркеры летящих ударников
     void OnGUI()
     {
         if (Bodies == null || cam == null) return;
