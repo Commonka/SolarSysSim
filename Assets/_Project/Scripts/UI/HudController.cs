@@ -75,7 +75,7 @@ public class HudController : MonoBehaviour
 
     UIDocument doc;
     VisualElement root, bar, panel;
-    Label timeLabel, subLabel, speedLabel, pauseLabel, infoLabel, driftLabel;
+    Label timeLabel, subLabel, speedLabel, pauseLabel, infoLabel, driftLabel, impactLabel;
     HSlider speedSlider;
     readonly Dictionary<string, VisualElement> pages = new();
     readonly List<Action> syncs = new();
@@ -84,8 +84,16 @@ public class HudController : MonoBehaviour
     bool barOver, panelOver, paused, objectsBuilt;
     bool stars = true;
     double speed = 60;
-    int sel;
     float infoTimer;
+
+    // выбранное тело хранится ссылкой, а не индексом: список тел меняется (создание, удаление, удары)
+    CelestialBody selBody;
+    int builtVersion = -1;
+    int bodySyncStart = -1;
+
+    // параметры запуска ударника
+    int impPreset = 2;
+    float impSpeed = 20f, impAngle = 45f, impDist = 12f;
 
     // Земля для земных слайдеров — не зависит от выбранного тела
     CelestialBody earth;
@@ -93,13 +101,13 @@ public class HudController : MonoBehaviour
 
     void Awake()
     {
-        if (!sim) sim = FindFirstObjectByType<SimulationManager>();
-        if (!orbits) orbits = FindFirstObjectByType<OrbitRenderer>();
-        if (!belt) belt = FindFirstObjectByType<AsteroidBelt>();
-        if (!atmosphere) atmosphere = FindFirstObjectByType<AtmosphereShell>();
-        if (!sunGlare) sunGlare = FindFirstObjectByType<SunGlare>();
-        if (!sunLensFlare) sunLensFlare = FindFirstObjectByType<SunLensFlare>();
-        if (!sky) sky = FindFirstObjectByType<SkySetup>();
+        if (!sim) sim = FindAnyObjectByType<SimulationManager>();
+        if (!orbits) orbits = FindAnyObjectByType<OrbitRenderer>();
+        if (!belt) belt = FindAnyObjectByType<AsteroidBelt>();
+        if (!atmosphere) atmosphere = FindAnyObjectByType<AtmosphereShell>();
+        if (!sunGlare) sunGlare = FindAnyObjectByType<SunGlare>();
+        if (!sunLensFlare) sunLensFlare = FindAnyObjectByType<SunLensFlare>();
+        if (!sky) sky = FindAnyObjectByType<SkySetup>();
 
         if (!panelSettings)
         {
@@ -191,7 +199,7 @@ public class HudController : MonoBehaviour
         else
         {
             RenderSettings.skybox = null;
-            if (cam) cam.clearFlags = CameraClearFlags.SolidColor; // фон камеры уже чёрный
+            if (cam) cam.clearFlags = CameraClearFlags.SolidColor;
         }
     }
 
@@ -200,11 +208,11 @@ public class HudController : MonoBehaviour
     {
         if (earthMat != null) return earthMat;
         if (earth == null && sim != null && sim.Bodies != null)
-            earth = System.Array.Find(sim.Bodies, b => b.name == "Earth");
+            earth = Array.Find(sim.Bodies, b => b.name == "Earth");
         if (earth == null || earth.visual == null) return null;
         var r = earth.visual.GetComponent<MeshRenderer>();
         if (r == null) return null;
-        earthMat = r.material;   // у Земли уже instance-материал из SimulationManager
+        earthMat = r.material;
         return earthMat;
     }
 
@@ -220,27 +228,18 @@ public class HudController : MonoBehaviour
         if (m != null && m.HasProperty(prop)) m.SetFloat(prop, value);
     }
 
-    bool EarthSelected()
-    {
-        return earth != null && sim != null && sim.Bodies != null
-               && sel >= 0 && sel < sim.Bodies.Length && sim.Bodies[sel] == earth;
-    }
+    bool EarthSelected() => earth != null && selBody == earth;
 
     // ---------- построение ----------
     void Build()
     {
         root = doc.rootVisualElement;
         root.pickingMode = PickingMode.Ignore;
-
-        // Страховка: растягиваем root на весь экран вручную,
-        // чтобы геометрия HUD не зависела от темы в PanelSettings.
         root.style.position = Position.Absolute;
         root.style.left = 0; root.style.top = 0;
         root.style.right = 0; root.style.bottom = 0;
-
         root.style.color = Txt; root.style.fontSize = 15;
 
-        // нижняя панель
         bar = new VisualElement();
         bar.style.position = Position.Absolute;
         bar.style.left = 0; bar.style.right = 0; bar.style.bottom = 0; bar.style.height = 58;
@@ -273,7 +272,7 @@ public class HudController : MonoBehaviour
         speedLabel.text = FmtSpeed(speed);
 
         var sp1 = new VisualElement(); sp1.style.flexGrow = 1; bar.Add(sp1);
-        foreach (var t in new[] { ("view", "вид"), ("graphics", "графика"), ("objects", "тела"), ("sim", "расчёт") })
+        foreach (var t in new[] { ("view", "вид"), ("graphics", "графика"), ("objects", "тела"), ("impact", "удар"), ("sim", "расчёт") })
         {
             string key = t.Item1;
             var chip = Chip(bar, t.Item2, _ => { openTab = openTab == key ? null : key; ShowPage(); }, () => openTab == key);
@@ -282,7 +281,6 @@ public class HudController : MonoBehaviour
         var sp2 = new VisualElement(); sp2.style.flexGrow = 1; bar.Add(sp2);
         bar.Add(L("H — скрыть · P — пауза", 12, Dim));
 
-        // выезжающая панель
         panel = new VisualElement();
         panel.style.position = Position.Absolute;
         panel.style.left = 0; panel.style.right = 0; panel.style.bottom = 58;
@@ -294,7 +292,7 @@ public class HudController : MonoBehaviour
         panel.RegisterCallback<PointerEnterEvent>(e => panelOver = true);
         panel.RegisterCallback<PointerLeaveEvent>(e => panelOver = false);
 
-        BuildViewPage(); BuildGraphicsPage(); BuildObjectsPage(); BuildSimPage();
+        BuildViewPage(); BuildGraphicsPage(); BuildObjectsPage(); BuildImpactPage(); BuildSimPage();
         root.Add(panel); root.Add(bar);
         ShowPage();
     }
@@ -315,16 +313,22 @@ public class HudController : MonoBehaviour
         if (openTab == null) panelOver = false;
     }
 
+    VisualElement ChipRow(VisualElement parent)
+    {
+        var chips = new VisualElement(); chips.style.flexDirection = FlexDirection.Row; chips.style.flexWrap = Wrap.Wrap;
+        chips.style.width = Length.Percent(100); chips.style.marginBottom = 8;
+        parent.Add(chips);
+        return chips;
+    }
+
     void BuildViewPage()
     {
         var p = NewPage("view");
-        var chips = new VisualElement(); chips.style.flexDirection = FlexDirection.Row;
-        chips.style.width = Length.Percent(100); chips.style.marginBottom = 8;
+        var chips = ChipRow(p);
         Chip(chips, "Орбиты", _ => orbits.showOrbits = !orbits.showOrbits, () => orbits.showOrbits);
         Chip(chips, "Пояс астероидов", _ => belt.show = !belt.show, () => belt.show);
         Chip(chips, "Обзор системы", _ => orbits.Overview());
         Chip(chips, "Скриншот", _ => StartCoroutine(Photo()));
-        p.Add(chips);
 
         AddSlider(p, "Поле зрения", 20f, 100f, () => sim.spaceCamera.GetComponent<Camera>().fieldOfView,
                   v => sim.spaceCamera.GetComponent<Camera>().fieldOfView = v, v => $"{v:F0}°");
@@ -335,13 +339,11 @@ public class HudController : MonoBehaviour
     void BuildGraphicsPage()
     {
         var p = NewPage("graphics");
-        var chips = new VisualElement(); chips.style.flexDirection = FlexDirection.Row;
-        chips.style.width = Length.Percent(100); chips.style.marginBottom = 8;
+        var chips = ChipRow(p);
         if (sunGlare) Chip(chips, "Блики солнца", _ => sunGlare.show = !sunGlare.show, () => sunGlare.show);
         if (sunLensFlare) Chip(chips, "Переливы линз", _ => sunLensFlare.show = !sunLensFlare.show, () => sunLensFlare.show);
         if (atmosphere) Chip(chips, "Атмосфера", _ => atmosphere.show = !atmosphere.show, () => atmosphere.show);
         if (sky) Chip(chips, "Звёздное небо", _ => { stars = !stars; ApplyStars(); }, () => stars);
-        p.Add(chips);
 
         if (sunGlare)
         {
@@ -371,7 +373,7 @@ public class HudController : MonoBehaviour
         infoLabel = L("", 13, Txt); infoLabel.style.whiteSpace = WhiteSpace.Normal;
         card.Add(infoLabel); p.Add(card);
 
-        CelestialBody B() => sim.Bodies[sel];
+        CelestialBody B() => selBody;
         AddSlider(p, "Наклон оси", 0f, 180f, () => (float)B().axialTilt, v => B().axialTilt = v, v => $"{v:F1}°");
         AddSlider(p, "Период вращения", 0.5f, 8000f, () => (float)(B().rotationPeriod / 3600.0),
                   v => B().rotationPeriod = v * 3600.0, v => $"{v:F1} ч", true);
@@ -381,13 +383,41 @@ public class HudController : MonoBehaviour
         earthGroup.style.width = Length.Percent(100);
         p.Add(earthGroup);
 
-        // Земные слайдеры читают/пишут ТОЛЬКО материал Земли и только когда она выбрана.
         AddSlider(earthGroup, "Рельеф", 0f, 3f,
                   () => GetEarthFloat("_BumpStrength", 1f), v => SetEarthFloat("_BumpStrength", v),
                   v => $"{v:F2}", when: EarthSelected);
         AddSlider(earthGroup, "Облака", 0f, 2f,
                   () => GetEarthFloat("_CloudBrightness", 1f), v => SetEarthFloat("_CloudBrightness", v),
                   v => $"{v:F2}", when: EarthSelected);
+    }
+
+    void BuildImpactPage()
+    {
+        var p = NewPage("impact");
+        var presets = ChipRow(p);
+        for (int i = 0; i < ImpactorPreset.All.Length; i++)
+        {
+            int idx = i;
+            Chip(presets, ImpactorPreset.All[i].name, _ => impPreset = idx, () => impPreset == idx);
+        }
+
+        AddSlider(p, "Скорость на бесконечности", 3f, 72f, () => impSpeed, v => impSpeed = v, v => $"{v:F0} км/с");
+        AddSlider(p, "Угол к горизонту", 5f, 90f, () => impAngle, v => impAngle = v, v => $"{v:F0}°");
+        AddSlider(p, "Старт (радиусов цели)", 4f, 40f, () => impDist, v => impDist = v, v => $"{v:F0}");
+
+        var row = ChipRow(p);
+        Chip(row, "Запустить ударник", _ =>
+        {
+            paused = false;
+            sim.LaunchImpactor(impPreset, impSpeed, impAngle, impDist);
+            ApplyStars();
+        });
+        Chip(row, "Замедление перед ударом", _ => sim.autoSlowMo = !sim.autoSlowMo, () => sim.autoSlowMo);
+
+        impactLabel = L("", 13, Txt);
+        impactLabel.style.whiteSpace = WhiteSpace.Normal;
+        impactLabel.style.width = Length.Percent(100);
+        p.Add(impactLabel);
     }
 
     void BuildSimPage()
@@ -403,19 +433,27 @@ public class HudController : MonoBehaviour
         p.Add(driftLabel);
     }
 
-    void BuildObjects()
+    // Список тел перестраивается при любом изменении состава (sim.Version)
+    void RebuildBodies()
     {
-        for (int i = 0; i < sim.Bodies.Length; i++)
+        if (bodySyncStart < 0) bodySyncStart = syncs.Count;
+        else syncs.RemoveRange(bodySyncStart, syncs.Count - bodySyncStart);   // чипы тел всегда в конце списка
+        bodyList.Clear();
+
+        foreach (var body in sim.Bodies)
         {
-            int idx = i;
-            Chip(bodyList, sim.Bodies[i].name, clicks =>
+            var b = body;
+            Chip(bodyList, b.name, clicks =>
             {
-                sel = idx; sim.SetFollow(idx);
-                if (clicks >= 2) sim.GoTo(idx);
-            }, () => sel == idx);
+                selBody = b; sim.Follow(b);
+                if (clicks >= 2) sim.GoToBody(b);
+            }, () => selBody == b);
         }
-        sel = Mathf.Max(sim.FollowIndex, 0);
-        earth = System.Array.Find(sim.Bodies, b => b.name == "Earth");
+
+        earth = Array.Find(sim.Bodies, b => b.name == "Earth");
+        if (selBody == null || Array.IndexOf(sim.Bodies, selBody) < 0)
+            selBody = sim.FollowIndex >= 0 ? sim.Bodies[sim.FollowIndex] : sim.Bodies[0];
+        builtVersion = sim.Version;
         objectsBuilt = true;
     }
 
@@ -435,7 +473,7 @@ public class HudController : MonoBehaviour
     {
         PointerOverUI = barOver || panelOver;
         if (root == null || sim == null || sim.Bodies == null) return;
-        if (!objectsBuilt) BuildObjects();
+        if (!objectsBuilt || builtVersion != sim.Version) RebuildBodies();
 
         var kb = Keyboard.current;
         if (kb != null)
@@ -443,6 +481,14 @@ public class HudController : MonoBehaviour
             if (kb.hKey.wasPressedThisFrame)
                 root.style.display = root.style.display == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None;
             if (kb.pKey.wasPressedThisFrame) { paused = !paused; ApplySpeed(); }
+        }
+
+        // timeScale мог измениться кодом (запуск ударника): подтягиваем слайдер
+        if (!paused && Math.Abs(sim.timeScale - speed) > speed * 1e-6 + 1e-9 && sim.timeScale > 0)
+        {
+            speed = sim.timeScale;
+            speedSlider.Set(Mathf.Clamp01(Mathf.Log10((float)Math.Max(speed, 1.0)) / 8f), false);
+            speedLabel.text = FmtSpeed(speed);
         }
 
         double days = sim.SimTime / Constants.Day;
@@ -456,13 +502,14 @@ public class HudController : MonoBehaviour
         if (infoTimer <= 0f)
         {
             infoTimer = 0.25f;
-            var b = sim.Bodies[sel]; var sun = sim.Bodies[0];
+            var b = selBody; var sun = sim.Bodies[0];
             double dist = (b.position - sun.position).Magnitude;
             double v = (b.velocity - sun.velocity).Magnitude;
             infoLabel.text = $"{b.name}\nРадиус: {b.radius:N0} км\nМасса: {b.mass:E3} кг\n" +
                              $"До Солнца: {dist / Constants.AU:F3} а.е.\nСкорость: {v:F2} км/с";
-            earthGroup.style.display = b.name == "Earth" ? DisplayStyle.Flex : DisplayStyle.None;
+            earthGroup.style.display = b == earth ? DisplayStyle.Flex : DisplayStyle.None;
             driftLabel.text = $"Дрейф энергии: {sim.EnergyDrift:E2}";
+            impactLabel.text = sim.ImpactStatus();
         }
     }
 }

@@ -5,6 +5,10 @@ public static class CollisionSystem
     const double SafetyFraction = 0.05;  // доля от динамического времени / r/v
     const double MinStep = 0.5;          // с
     const double CrustDensity = 2700.0;  // кг/м³ для кратерного скейлинга
+    static bool IsProjectile(CelestialBody b) => b.kind == BodyKind.Impactor || b.isUser;
+
+    // было:  if (b[i].kind != BodyKind.Impactor && b[j].kind != BodyKind.Impactor) continue;
+    // стало: if (!IsProjectile(b[i]) && !IsProjectile(b[j])) continue;
 
     // Время (с) до касания сфер при прямолинейном движении; +inf, если не встретятся.
     public static double ContactTime(CelestialBody bi, CelestialBody bj)
@@ -59,7 +63,7 @@ public static class CollisionSystem
         for (int i = 0; i < b.Length; i++)
             for (int j = i + 1; j < b.Length; j++)
             {
-                if (b[i].kind != BodyKind.Impactor && b[j].kind != BodyKind.Impactor) continue;
+                if (!IsProjectile(b[i]) && !IsProjectile(b[j])) continue;
                 best = Math.Min(best, ContactTime(b[i], b[j]));
             }
         return best;

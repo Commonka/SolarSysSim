@@ -25,8 +25,8 @@ public class CelestialBody
     public BodyKind kind = BodyKind.Planet;
     [NonSerialized] public bool alive = true;
 
-    public double Density => mass / (4.0 / 3.0 * Math.PI * Math.Pow(radius * 1000.0, 3)); // кг/м³
-    public bool IsSolid => Density > 2500.0;   // Солнце и газовые гиганты < 2500
+    public double Density => mass / (4.0 / 3.0 * Math.PI * Math.Pow(radius * 1000.0, 3));
+    public bool IsSolid => Density > 2500.0;
 
     public CelestialBody(string name, double mass, double radius, Vector3d position, Vector3d velocity)
     {

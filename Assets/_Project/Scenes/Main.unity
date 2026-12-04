@@ -437,6 +437,7 @@ GameObject:
   - component: {fileID: 549064799}
   - component: {fileID: 549064800}
   - component: {fileID: 549064801}
+  - component: {fileID: 549064802}
   m_Layer: 0
   m_Name: SimulationManager
   m_TagString: Untagged
@@ -466,6 +467,9 @@ MonoBehaviour:
   timeScale: 60
   maxStepSeconds: 3600
   maxStepsPerFrame: 2000
+  autoSlowMo: 1
+  slowMoFloor: 30
+  slowMoWindow: 4
 --- !u!4 &549064793
 Transform:
   m_ObjectHideFlags: 0
@@ -762,6 +766,20 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BodyInspector
   sim: {fileID: 549064792}
+--- !u!114 &549064802
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 549064791}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 534078c82001c7042856e72b3d752a23, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ImpactEffects
+  sim: {fileID: 549064792}
+  maxScars: 24
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0

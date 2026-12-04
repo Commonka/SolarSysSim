@@ -59,10 +59,8 @@ public class BodyInspector : MonoBehaviour
     {
         float s = Scale();
         var g = new Vector2(m.x / s, (Screen.height - m.y) / s);
-        float vw = Screen.width / s;
         return panel.Contains(g)
-            || (g.x > vw - 290f && g.y < 820f)
-            || (g.x < 235f && g.y > 125f && g.y < 200f);
+            || (g.x < 235f && g.y > 125f && g.y < 200f);   // кнопки OrbitRenderer
     }
 
     float ScreenRadiusPx(CelestialBody b)
@@ -103,6 +101,7 @@ public class BodyInspector : MonoBehaviour
             isStar = p.star,
             isUser = true,
             recolor = p.star,
+            kind = p.star ? BodyKind.Star : BodyKind.Planet,
             rotationPeriod = 10 * 3600.0,
             axialTilt = Random.Range(0f, 30f)
         };
@@ -203,8 +202,8 @@ public class BodyInspector : MonoBehaviour
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("×0.1")) { b.mass *= 0.1; sim.NotifyChanged(); }
         if (GUILayout.Button("×0.5")) { b.mass *= 0.5; sim.NotifyChanged(); }
-        if (GUILayout.Button("×2"))   { b.mass *= 2;   sim.NotifyChanged(); }
-        if (GUILayout.Button("×10"))  { b.mass *= 10;  sim.NotifyChanged(); }
+        if (GUILayout.Button("×2")) { b.mass *= 2; sim.NotifyChanged(); }
+        if (GUILayout.Button("×10")) { b.mass *= 10; sim.NotifyChanged(); }
         GUILayout.EndHorizontal();
 
         // Радиус / объём / плотность
@@ -229,7 +228,7 @@ public class BodyInspector : MonoBehaviour
         GUI.color = old;
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("Раскалить 2500 K")) { b.temperature = 2500; if (b.isStar) b.recolor = true; sim.ApplyThermal(b); }
-        if (GUILayout.Button("Охладить 100 K"))   { b.temperature = 100;  if (b.isStar) b.recolor = true; sim.ApplyThermal(b); }
+        if (GUILayout.Button("Охладить 100 K")) { b.temperature = 100; if (b.isStar) b.recolor = true; sim.ApplyThermal(b); }
         GUILayout.EndHorizontal();
 
         // Скорость относительно главного тела
@@ -267,7 +266,7 @@ public class BodyInspector : MonoBehaviour
 
         GUILayout.Space(6);
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button("К телу"))    pending = () => sim.GoToBody(b);
+        if (GUILayout.Button("К телу")) pending = () => sim.GoToBody(b);
         if (GUILayout.Button("Следовать")) pending = () => sim.Follow(b);
         GUI.enabled = !isRoot;
         if (GUILayout.Button("Удалить (Del)")) pending = DeleteSelected;
