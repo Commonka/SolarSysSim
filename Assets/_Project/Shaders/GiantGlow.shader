@@ -36,14 +36,14 @@ Shader "SolarSys/GiantGlow"
                 Varyings o;
                 float4 p = _Pos[iid];
                 float T = _Col[iid].w * 1000.0;
-                float k = smoothstep(1200.0, 2500.0, T);             // ореол только у по-настоящему горячих
+                float k = smoothstep(1200.0, 2500.0, T);
                 float3 right = UNITY_MATRIX_V[0].xyz;
                 float3 up = UNITY_MATRIX_V[1].xyz;
                 float3 back = UNITY_MATRIX_V[2].xyz;
                 float3 ctr = _Origin.xyz + p.xyz + back * p.w * 1.2;
                 float2 c = float2((vid == 1 || vid == 4 || vid == 5) ? 1.0 : -1.0,
                                   (vid == 2 || vid == 3 || vid == 5) ? 1.0 : -1.0);
-                float3 wp = ctr + (right * c.x + up * c.y) * (p.w * 3.5 * k);   // k = 0: вырожденный квад
+                float3 wp = ctr + (right * c.x + up * c.y) * (p.w * 2.4 * k);
                 o.positionCS = TransformWorldToHClip(wp);
                 o.uv = c;
                 o.glow = HeatRamp(T) * k;
@@ -54,7 +54,7 @@ Shader "SolarSys/GiantGlow"
             {
                 float a = saturate(1.0 - length(i.uv));
                 a *= a;
-                return float4(i.glow * a * 0.5, 1.0);
+                return float4(i.glow * a * 0.35, 1.0);
             }
             ENDHLSL
         }

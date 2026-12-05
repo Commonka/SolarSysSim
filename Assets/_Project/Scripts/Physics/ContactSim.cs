@@ -26,9 +26,9 @@ public class ContactSim
     readonly System.Random rng = new System.Random();
     PhaseKind phase = PhaseKind.Contact;
     bool merged, forceEnd, ownedA, ownedB;
-    double elapsed, contactT, tc, v0, rSmall, maxContactT, debrisEnd, emitAcc;
+    double elapsed, contactT, tc, v0, vEj, rSmall, maxContactT, debrisEnd, emitAcc;
     double settleT, settleDur, ra0, rb0, rm;
-    Vector3d posA0, posB0, visOff0, ghostFrom;
+    Vector3d posA0, posB0, visOff0, ghostRel;
     Transform ghost;
 
     GameObject shellA, shellB;
@@ -58,8 +58,7 @@ public class ContactSim
         {
             warned = true;
             Debug.LogWarning("ContactSim: не найдены шейдеры SolarSys/MagmaShell, GiantParticle или GiantGlow. " +
-                             "Вхождение планет будет работать, но без свечения, трещин и осколков. " +
-                             "Создайте шейдеры и добавьте в Always Included Shaders.");
+                             "Вхождение планет будет работать, но без свечения, трещин и осколков.");
         }
         return true;
     }
@@ -73,6 +72,10 @@ public class ContactSim
         tc = (t.radius + p.radius) / v0;                       // время пролёта сквозь сумму радиусов
         maxContactT = 5.0 * tc + 3600.0;
         RecommendedTimeScale = Math.Max(30.0, tc / 10.0);      // контакт ~ 15 реальных секунд
+
+        // Скорость вылета обломков: не больше ~2.5 второй космической (иначе всё разлетается за кадр)
+        double vesc = Math.Sqrt(2.0 * G * (t.mass + p.mass) / (t.radius + p.radius));
+        vEj = Math.Min(v0, 2.5 * vesc);
 
         var shMagma = Shader.Find("SolarSys/MagmaShell");
         var shSphere = Shader.Find("SolarSys/GiantParticle");
@@ -154,8 +157,7 @@ public class ContactSim
         {
             contactT += dt;
 
-            // Допустимая скорость сближения падает с v0 до 0.25·v0 по мере вдавливания, но не до нуля:
-            // тела продолжают входить друг в друга до глубокого слияния. Импульс сохраняется.
+            // Допустимая скорость сближения падает с v0 до 0.25·v0 по мере вдавливания, но не до нуля.
             double g = Math.Clamp(h / (0.7 * rsum), 0.0, 1.0);
             double allowed = v0 * (0.25 + 0.75 * (1.0 - Sm(g)));
             if (-vn > allowed)
@@ -186,7 +188,7 @@ public class ContactSim
     {
         if (posBuf == null || dn >= Cap) return;
         double act = Math.Min(1.0, h / rSmall);
-        emitAcc += 1400.0 / tc * (0.2 + act) * dt;
+        emitAcc += 1600.0 / tc * (0.2 + act) * dt;
         int count = (int)emitAcc;
         emitAcc -= count;
         if (count <= 0) return;
@@ -205,12 +207,12 @@ public class ContactSim
         {
             double ph = rng.NextDouble() * 2.0 * Math.PI;
             Vector3d radial = e1 * Math.Cos(ph) + e2 * Math.Sin(ph);
-            double speed = v0 * (0.15 + 0.85 * rng.NextDouble());
+            double speed = vEj * (0.15 + 0.85 * rng.NextDouble());
             double q = rng.NextDouble();
             dp[dn] = c0 + radial * (rho * (1.0 + 0.15 * rng.NextDouble()));
-            dv[dn] = vcom + radial * speed + n * ((rng.NextDouble() - 0.5) * 0.6 * v0);
+            dv[dn] = vcom + radial * speed + n * ((rng.NextDouble() - 0.5) * 0.6 * vEj);
             dh[dn] = (float)(2.5 + 3.5 * rng.NextDouble());    // 2500..6000 K
-            dr[dn] = (float)(rSmall * (0.012 + 0.045 * q * q));
+            dr[dn] = (float)(rSmall * (0.008 + 0.024 * q * q));
             Color cc = Color.Lerp(new Color(0.33f, 0.26f, 0.20f), new Color(0.55f, 0.25f, 0.10f), (float)rng.NextDouble());
             dcol[dn] = new Vector4(cc.r, cc.g, cc.b, 0f);
             dn++;
@@ -248,7 +250,7 @@ public class ContactSim
             if (anyDead) Compact();
         }
 
-        float cool = (float)Math.Exp(-dt / 15000.0);
+        float cool = (float)Math.Exp(-dt / 8000.0);
         for (int i = 0; i < dn; i++) dh[i] *= cool;
     }
 
@@ -270,7 +272,7 @@ public class ContactSim
     {
         ra0 = a.radius; rb0 = b.radius;
         posA0 = a.position; posB0 = b.position;
-        MakeScar(a, shellA, matA, b);                  // шрам остаётся на выжившей планете
+        MakeScar(a, shellA, matA, b, Devastation(a, 1.0));     // шрам и опустошение остаются на выжившей планете
         ownedA = matA != null && shellA != null;
         shellA = null;
     }
@@ -286,14 +288,14 @@ public class ContactSim
         visOff0 = posA0 - a.position;                  // визуал a остаётся на месте и плавно сдвигается к центру масс
         a.visualOffset = visOff0;
         ghost = b.visual; b.visual = null;
-        ghostFrom = posB0;
+        ghostRel = posB0 - posA0;                      // положение «призрака» относительно визуала a (не абсолютное!)
         settleT = 0; settleDur = Math.Max(600.0, 1.5 * tc);
     }
 
     public void OnSeparated()
     {
-        MakeScar(a, shellA, matA, b);
-        MakeScar(b, shellB, matB, a);
+        MakeScar(a, shellA, matA, b, Devastation(a, 0.6));
+        MakeScar(b, shellB, matB, a, Devastation(b, 0.6));
         ownedA = matA != null && shellA != null;
         ownedB = matB != null && shellB != null;
         shellA = shellB = null;
@@ -313,7 +315,17 @@ public class ContactSim
         }
     }
 
-    void MakeScar(CelestialBody body, GameObject shell, Material mat, CelestialBody other)
+    // Степень разрушения 0..1 по E/U связи тела (метеорит ~0, E/U >~ 0.1 даёт почти 1)
+    double Devastation(CelestialBody body, double factor)
+    {
+        double mu = a.mass * b.mass / (a.mass + b.mass);
+        double E = 0.5 * mu * (v0 * 1e3) * (v0 * 1e3);
+        double U = 0.6 * Constants.GSI * body.mass * body.mass / (body.radius * 1e3);
+        double r = E / Math.Max(U, 1e-30);
+        return Math.Clamp((Math.Log10(Math.Max(r, 1e-12)) + 5.0) / 4.0, 0.0, 1.0) * factor;
+    }
+
+    void MakeScar(CelestialBody body, GameObject shell, Material mat, CelestialBody other, double dev)
     {
         if (shell == null || mat == null || body.visual == null) return;
         Vector3d d = other.position - body.position;
@@ -324,6 +336,7 @@ public class ContactSim
         mat.SetVector("_ScarDir", new Vector4(dirL.x, dirL.y, dirL.z, 0f));
         mat.SetFloat("_ScarAng", (float)ang);
         shell.AddComponent<MagmaScar>().Init(sim, mat);
+        if (dev > 0.02) PlanetDevastation.Create(sim, body, dirL, (float)ang, dev);
     }
 
     // ===================== Рендер =====================
@@ -336,25 +349,28 @@ public class ContactSim
             float k = (float)Math.Clamp(h / (0.04 * rSmall), 0.0, 1.0);
             float f = (float)Math.Clamp(h / rSmall, 0.0, 1.0);
             float reach = (float)(rSmall * 0.001 * (0.45 + 0.6 * f));
-            SetShell(matA, b, camPos, k, reach);
-            SetShell(matB, a, camPos, k, reach);
+            SetShell(matA, b.position, b.radius, camPos, k, reach);
+            SetShell(matB, a.position, a.radius, camPos, k, reach);
         }
         else if (ghost != null)
         {
+            // «Призрак» едет к центру визуала a по прямой в системе отсчёта a (орбитальное движение не мешает)
             double s = Sm(settleT / Math.Max(settleDur, 1e-6));
-            Vector3d pos = ghostFrom + (a.position - ghostFrom) * s;
+            Vector3d aVis = a.position + a.visualOffset;
+            Vector3d pos = aVis + ghostRel * (1.0 - s);
             ghost.position = ((pos - camPos) * 0.001).ToVector3();
-            ghost.localScale = Vector3.one * (float)(2.0 * rb0 * (1.0 - s) * 0.001);
-            SetShell(matB, a, camPos, (float)(1.0 - 0.5 * s), (float)(rb0 * 0.001 * 0.8));
+            double shrink = 1.0 - Sm((s - 0.6) / 0.4);          // уменьшается только в самом конце, когда уже внутри
+            ghost.localScale = Vector3.one * (float)(2.0 * rb0 * shrink * 0.001);
+            SetShell(matB, aVis, a.radius, camPos, (float)(1.0 - 0.5 * s), (float)(rb0 * 0.001 * 0.8));
         }
         RenderDebris(camPos);
     }
 
-    static void SetShell(Material m, CelestialBody other, Vector3d cam, float k, float reach)
+    static void SetShell(Material m, Vector3d otherPos, double otherRadius, Vector3d cam, float k, float reach)
     {
         if (m == null) return;
-        Vector3d p = (other.position - cam) * 0.001;
-        m.SetVector("_OtherPos", new Vector4((float)p.x, (float)p.y, (float)p.z, (float)(other.radius * 0.001)));
+        Vector3d p = (otherPos - cam) * 0.001;
+        m.SetVector("_OtherPos", new Vector4((float)p.x, (float)p.y, (float)p.z, (float)(otherRadius * 0.001)));
         m.SetFloat("_Contact", k);
         m.SetFloat("_Reach", reach);
     }

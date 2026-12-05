@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 public class SimulationManager : MonoBehaviour
 {
@@ -47,6 +48,7 @@ public class SimulationManager : MonoBehaviour
     public ImpactEvent LastImpact { get; private set; }
     public bool HasImpact { get; private set; }
     public event Action<ImpactEvent> OnImpact;
+    bool resetting;
 
     Camera cam;
     IIntegrator integrator;
@@ -80,6 +82,18 @@ public class SimulationManager : MonoBehaviour
     {
         contact?.Dispose();
         CollisionSystem.ClearContact();
+    }
+    // Полный сброс: перезагрузка сцены (без перекомпиляции). Статические данные чистим вручную.
+    public void ResetSimulation()
+    {
+        if (resetting) return;
+        resetting = true;
+        contact?.Dispose();
+        contact = null;
+        CollisionSystem.ClearContact();
+        OrbitRenderer.Highlight = null;
+        HudController.PointerOverUI = false;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
     void RemoveDrift()
@@ -528,6 +542,7 @@ public class SimulationManager : MonoBehaviour
 
     void OnGUI()
     {
+        if (resetting) return;
         if (Bodies == null || cam == null) return;
         float s = Mathf.Max(0.5f, Screen.height / 1080f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));

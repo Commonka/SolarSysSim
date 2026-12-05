@@ -54,6 +54,8 @@ public class HSlider : VisualElement
 public class HudController : MonoBehaviour
 {
     public static bool PointerOverUI;
+    Label resetLabel;
+    float resetArm;
 
     public SimulationManager sim;
     public OrbitRenderer orbits;
@@ -252,6 +254,13 @@ public class HudController : MonoBehaviour
 
         pauseLabel = Chip(bar, "Пауза", _ => { paused = !paused; ApplySpeed(); }, () => paused);
         pauseLabel.style.width = 76;
+        resetLabel = Chip(bar, "Сброс", _ =>
+        {
+            if (resetArm > 0f) { sim.ResetSimulation(); return; }
+            resetArm = 2.5f;
+            resetLabel.text = "Точно?";
+        });
+        resetLabel.style.width = 70;
 
         var tcol = new VisualElement(); tcol.style.width = 190; tcol.style.marginLeft = 10;
         timeLabel = L("", 17, Txt); subLabel = L("", 12, Dim);
@@ -279,7 +288,7 @@ public class HudController : MonoBehaviour
             chip.style.marginBottom = 0; chip.style.paddingLeft = chip.style.paddingRight = 22;
         }
         var sp2 = new VisualElement(); sp2.style.flexGrow = 1; bar.Add(sp2);
-        bar.Add(L("H — скрыть · P — пауза", 12, Dim));
+        bar.Add(L("H — скрыть · P — пауза · F5 — сброс", 12, Dim));
 
         panel = new VisualElement();
         panel.style.position = Position.Absolute;
@@ -482,6 +491,12 @@ public class HudController : MonoBehaviour
             if (kb.hKey.wasPressedThisFrame)
                 root.style.display = root.style.display == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None;
             if (kb.pKey.wasPressedThisFrame) { paused = !paused; ApplySpeed(); }
+            if (kb.f5Key.wasPressedThisFrame) sim.ResetSimulation();
+            if (resetArm > 0f)
+            {
+                resetArm -= Time.unscaledDeltaTime;
+                if (resetArm <= 0f) resetLabel.text = "Сброс";
+            }
         }
 
         // timeScale мог измениться кодом (запуск ударника): подтягиваем слайдер
