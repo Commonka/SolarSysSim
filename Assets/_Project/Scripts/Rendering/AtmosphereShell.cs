@@ -47,6 +47,12 @@ public class AtmosphereShell : MonoBehaviour
         if (shell == null) { Build(); if (shell == null) return; }
         if (shell.gameObject.activeSelf != show) shell.gameObject.SetActive(show);
         if (!show) return;
+        if (body != null && (!body.alive || body.visual == null))
+        {
+            if (shell != null) shell.gameObject.SetActive(false);   // тело удалено/в слиянии: атмосферу прячем
+            return;
+        }
+        if (shell != null && !shell.gameObject.activeSelf) shell.gameObject.SetActive(true);
         if (body.visual == null) return;
 
         float rp = (float)(body.radius * UnitsPerKm);

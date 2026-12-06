@@ -113,6 +113,7 @@ public class ContactSim
         mat.SetFloat("_Char", 0f);
         mat.SetVector("_ScarDir", new Vector4(0, 1, 0, 0));
         mat.SetFloat("_ScarAng", 0.5f);
+        mat.SetFloat("_HeatAng", 0.8f);
         r.sharedMaterial = mat;
         return go;
     }
@@ -335,9 +336,13 @@ public class ContactSim
         Vector3 dirL = body.visual.InverseTransformDirection(d.Normalized.ToVector3()).normalized;
         mat.SetVector("_ScarDir", new Vector4(dirL.x, dirL.y, dirL.z, 0f));
         mat.SetFloat("_ScarAng", (float)ang);
-        shell.AddComponent<MagmaScar>().Init(sim, mat);
-        if (dev > 0.02) PlanetDevastation.Create(sim, body, dirL, (float)ang, dev);
+        // Жар шрама продолжает то, что было до слияния: контактный жар доходил за линию пересечения на reach
+        double f = Math.Clamp((body.radius + other.radius - dist) / rSmall, 0.0, 1.0);
+        double reachAng = rSmall * (0.45 + 0.6 * f) / body.radius;
+        mat.SetFloat("_HeatAng", (float)Math.Clamp(ang + reachAng, 0.3, 2.2));
+        shell.AddComponent<MagmaScar>().Init(sim, mat, body, (float)ang, dev);
     }
+
 
     // ===================== Рендер =====================
     public void Present(Vector3d camPos)

@@ -10,6 +10,7 @@ public class CelestialBody
     public double radius;      // км
     public Vector3d position;  // км
     public Vector3d velocity;  // км/с
+    public string skin;   // ключ текстуры; если пусто, берётся имя тела
 
     public double rotationPeriod;
     public double axialTilt;

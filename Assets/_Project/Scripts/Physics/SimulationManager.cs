@@ -3,10 +3,22 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
+[System.Serializable]
+public class PlanetSkin
+{
+    public string key;                          // "Moon", "Mercury", "Saturn" или имя любого тела
+    public Texture2D albedo;
+    public Color tint = Color.white;
+    [Range(-0.5f, 0.5f)] public float lonOffset;   // повернуть карту по долготе, если нужно
+}
 
 public class SimulationManager : MonoBehaviour
 {
     public enum IntegratorType { Euler, Leapfrog, RK4 }
+    [Header("Текстуры тел (ключ = имя тела или CelestialBody.skin)")]
+    public PlanetSkin[] skins;
+    public Shader surfaceShader;      // SolarSys/PlanetSurface; если пусто, ищется по имени
+    bool skinWarned;
 
     [Header("Визуализация")]
     public SpaceCamera spaceCamera;
@@ -57,8 +69,33 @@ public class SimulationManager : MonoBehaviour
     int followIndex = -1;
     int impactorCount;
     Vector3d lastFollowPos;
+    PlanetSkin FindSkin(CelestialBody b)
+    {
+        if (skins == null) return null;
+        string key = string.IsNullOrEmpty(b.skin) ? b.name : b.skin;
+        foreach (var s in skins)
+            if (s != null && s.albedo != null && string.Equals(s.key, key, StringComparison.OrdinalIgnoreCase)) return s;
+        return null;
+    }
+
+    Material MakeSkinMaterial(PlanetSkin s)
+    {
+        var sh = surfaceShader != null ? surfaceShader : Shader.Find("SolarSys/PlanetSurface");
+        if (sh == null)
+        {
+            if (!skinWarned) { skinWarned = true; Debug.LogWarning("Шейдер SolarSys/PlanetSurface не найден: текстуры тел не применены."); }
+            return null;
+        }
+        var m = new Material(sh);
+        m.SetTexture("_MainTex", s.albedo);
+        Color tint = (s.tint.r + s.tint.g + s.tint.b) < 0.001f ? Color.white : s.tint;
+        m.SetColor("_Tint", tint);
+        m.SetFloat("_LonOffset", s.lonOffset);
+        return m;
+    }
 
     // ===================== Старт =====================
+
     void Start()
     {
         Bodies = SolarSystemLoader.BuildCircular();
@@ -225,21 +262,32 @@ public class SimulationManager : MonoBehaviour
         var r = go.AddComponent<MeshRenderer>();
         go.transform.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
 
+        Material skinMat = null;
+        if (!(isRootSun || b.isStar) && !(b.name == "Earth" && earthMaterial != null))
+        {
+            var skin = FindSkin(b);
+            if (skin != null) skinMat = MakeSkinMaterial(skin);
+        }
+
         if (isRootSun || b.isStar)
         {
             r.sharedMaterial = isRootSun ? sunMaterial : new Material(sunMaterial);
             r.shadowCastingMode = ShadowCastingMode.Off;
             r.receiveShadows = false;
         }
+        else if (b.name == "Earth" && earthMaterial != null)
+        {
+            r.material = new Material(earthMaterial);
+        }
+        else if (skinMat != null)
+        {
+            r.material = skinMat;
+        }
         else if (b.kind == BodyKind.Impactor || b.isUser)
         {
             var m = new Material(planetMaterial);
             m.SetColor("_BaseColor", b.color);
             r.material = m;
-        }
-        else if (b.name == "Earth" && earthMaterial != null)
-        {
-            r.material = new Material(earthMaterial);
         }
         else
         {

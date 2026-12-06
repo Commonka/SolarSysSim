@@ -6,12 +6,12 @@ public class BodyInspector : MonoBehaviour
     public SimulationManager sim;
     public CelestialBody Selected { get; private set; }
 
-    struct Preset { public string label; public double mass, radius, temp; public Color color; public bool star; }
+    struct Preset { public string label; public double mass, radius, temp; public Color color; public bool star; public string skin; }
     static readonly Preset[] presets =
     {
-        new Preset { label = "Каменная планета", mass = Constants.EarthMass, radius = 6371,   temp = 288,  color = new Color(0.45f, 0.75f, 0.55f) },
-        new Preset { label = "Газовый гигант",   mass = 1.898e27,            radius = 69911,  temp = 165,  color = new Color(0.85f, 0.65f, 0.45f) },
-        new Preset { label = "Астероид",         mass = 1.5e20,              radius = 250,    temp = 170,  color = new Color(0.60f, 0.58f, 0.55f) },
+        new Preset { label = "Каменная планета", mass = Constants.EarthMass, radius = 6371,   temp = 288,  color = new Color(0.45f, 0.75f, 0.55f),skin = "Mercury" },
+        new Preset { label = "Газовый гигант",   mass = 1.898e27,            radius = 69911,  temp = 165,  color = new Color(0.85f, 0.65f, 0.45f),skin = "Saturn" },
+        new Preset { label = "Астероид",         mass = 1.5e20,              radius = 250,    temp = 170,  color = new Color(0.60f, 0.58f, 0.55f),skin = "Moon" },
         new Preset { label = "Звезда",           mass = Constants.SunMass * 0.8, radius = 600000, temp = 4500, color = Color.white, star = true },
     };
     static readonly string[] presetNames = { "Каменная планета", "Газовый гигант", "Астероид", "Звезда" };
@@ -96,6 +96,7 @@ public class BodyInspector : MonoBehaviour
 
         var b = new CelestialBody($"{p.label} {counter++}", p.mass, p.radius, pos, Vector3d.zero)
         {
+            skin = p.skin,
             color = Color.Lerp(p.color, Color.HSVToRGB(Random.value, 0.5f, 0.9f), p.star ? 0f : 0.35f),
             temperature = p.temp,
             isStar = p.star,
