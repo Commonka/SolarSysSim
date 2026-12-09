@@ -40,10 +40,10 @@ Shader "SolarSys/GiantGlow"
                 float3 right = UNITY_MATRIX_V[0].xyz;
                 float3 up = UNITY_MATRIX_V[1].xyz;
                 float3 back = UNITY_MATRIX_V[2].xyz;
-                float3 ctr = _Origin.xyz + p.xyz + back * p.w * 1.2;
+                float3 ctr = _Origin.xyz + p.xyz + back * abs(p.w) * 1.2;
                 float2 c = float2((vid == 1 || vid == 4 || vid == 5) ? 1.0 : -1.0,
                                   (vid == 2 || vid == 3 || vid == 5) ? 1.0 : -1.0);
-                float3 wp = ctr + (right * c.x + up * c.y) * (p.w * 2.4 * k);
+                float3 wp = ctr + (right * c.x + up * c.y) * (abs(p.w) * 2.4 * k);
                 o.positionCS = TransformWorldToHClip(wp);
                 o.uv = c;
                 o.glow = HeatRamp(T) * k;

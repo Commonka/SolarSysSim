@@ -1,16 +1,22 @@
 using UnityEngine;
 
-// Шрам и расходящиеся трещины. Локальный расплав остывает за дни, а фронт трещин идёт по планете,
-// трещины расширяются за недели и остывают за годы. Атмосфера планеты постепенно гаснет вместе с фронтом.
+// Шрам, расходящиеся трещины и (в реалистичном режиме) океан магмы. Локальный расплав остывает за дни, фронт трещин идёт
+// по планете, трещины расширяются за недели. Океан растёт медленнее фронта трещин и остывает, образуя корку со светящимися швами.
+// Атмосфера планеты постепенно гаснет вместе с фронтом.
 public class MagmaScar : MonoBehaviour
 {
-    public static float CoolYears = 3f;     // постоянная остывания трещин, лет
-    public static float WidenDays = 12f;    // за сколько суток трещины расширяются до максимума
+    public static float CoolYears = 3f;           // постоянная остывания трещин, лет
+    public static float WidenDays = 12f;          // за сколько суток трещины расширяются до максимума
+    public static float ShatterMinDev = 0.9f;     // порог разрушения для режима Classic (см. ContactSim)
+    public static float OceanTauDays = 12f;       // остывание океана: корка начинает расти через ~0.6 этого времени
+    public static float OceanGlow = 1f;           // яркость океана
+    public static float OceanSpeed = 0.65f;       // скорость океана относительно фронта трещин
 
     SimulationManager sim;
     Material mat;
     double t0;
-    float dev, ang0, rate, extent;
+    float dev, ang0, rate, extent, oceanRate;
+    bool ocean;
     AtmosphereShell atmo;
     float atmoOrig;
 
@@ -34,7 +40,19 @@ public class MagmaScar : MonoBehaviour
             mat.SetFloat("_WidenT", WidenDays * 86400f);
             mat.SetFloat("_Tau", CoolYears * 31557600f);
 
-            foreach (var a in FindObjectsByType<AtmosphereShell>(FindObjectsSortMode.None))
+            ocean = ContactSim.Realistic && !ContactSim.Cinematic;
+            if (ocean)
+            {
+                oceanRate = OceanSpeed * rate;
+                mat.SetFloat("_OceanOn", 1f);
+                mat.SetFloat("_OceanRate", oceanRate);
+                mat.SetFloat("_OceanMax", extent);
+                mat.SetFloat("_OceanTau", OceanTauDays * 86400f);
+                mat.SetFloat("_OceanGlow", OceanGlow);
+                mat.SetFloat("_OceanFront", ang0 * 0.6f);
+            }
+
+            foreach (var a in FindObjectsByType<AtmosphereShell>())
                 if (a.bodyName == body.name) { atmo = a; atmoOrig = a.sunIntensity; }
         }
     }
@@ -47,7 +65,8 @@ public class MagmaScar : MonoBehaviour
         if (dev <= 0.02f) return;
 
         float front = ang0 + rate * (float)t;
-        mat.SetFloat("_Spread", front);                      // не ограничиваем: от этого считается возраст трещин
+        mat.SetFloat("_Spread", front);
+        if (ocean) mat.SetFloat("_OceanFront", ang0 * 0.6f + oceanRate * (float)t);
         if (atmo != null)
         {
             float cover = Mathf.Clamp01(Mathf.Min(front, extent) / Mathf.PI);

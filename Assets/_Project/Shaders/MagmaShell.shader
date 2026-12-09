@@ -17,13 +17,23 @@ Shader "SolarSys/MagmaShell"
         _Rate ("Front speed (rad/s)", Float) = 0.001
         _WidenT ("Widening time (s)", Float) = 1000000
         _Tau ("Cooling time (s)", Float) = 1000000
+        _OceanOn ("Magma ocean on", Float) = 0
+        _OceanFront ("Ocean front angle (rad)", Float) = 0
+        _OceanMax ("Ocean max angle (rad)", Float) = 0
+        _OceanRate ("Ocean speed (rad/s)", Float) = 0.001
+        _OceanTau ("Ocean cooling time (s)", Float) = 1000000
+        _OceanGlow ("Ocean glow", Float) = 1
+        _HoleAng ("Hole angle (rad)", Float) = 0
+        _CharOn ("Char on", Float) = 0
+        _CharFront ("Char front angle (rad)", Float) = -1
+        _CharAmt ("Char amount", Float) = 0
     }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
-            Blend One OneMinusSrcAlpha   // premultiplied: rgb = свечение, a = потемнение
+            Blend One OneMinusSrcAlpha   // premultiplied: rgb = свечение, a = перекрытие того, что под оболочкой
             ZWrite Off
             Cull Back
             HLSLPROGRAM
@@ -37,7 +47,12 @@ Shader "SolarSys/MagmaShell"
                 float4 _ScarDir;
                 float _ScarAng, _HeatAng, _Scar, _Char, _Seed;
                 float _Dev, _Spread, _Extent, _Rate, _WidenT, _Tau;
+                float _OceanOn, _OceanFront, _OceanMax, _OceanRate, _OceanTau, _OceanGlow;               
+                float _HoleAng;
+                float _CharOn, _CharFront, _CharAmt;
             CBUFFER_END
+
+            float3 _SunPositionWS;
 
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionHCS : SV_POSITION; float3 dirOS : TEXCOORD0; float3 posWS : TEXCOORD1; };
@@ -89,7 +104,7 @@ Shader "SolarSys/MagmaShell"
 
             float4 frag(Varyings i) : SV_Target
             {
-                float3 nOS = normalize(i.dirOS);
+                float3 nOS =normalize(i.dirOS);
                 float3 sd = float3(_Seed, _Seed * 0.7, _Seed * 1.3);
                 float3 D = normalize(_ScarDir.xyz);
                 float ang = acos(clamp(dot(nOS, D), -1.0, 1.0));
@@ -113,7 +128,7 @@ Shader "SolarSys/MagmaShell"
                 float w = saturate(age / max(_WidenT, 1.0)) * reachMask;
                 float heatL = exp(-age / max(_Tau, 1.0));
                 float heatQ = exp(-age / max(_Tau * 0.02, 1.0));
-                float Hg = reachMask * (0.30 + 0.35 * heatL + 0.35 * heatQ);
+                float Hg = reachMask * (0.25 + 0.25 * heatL + 0.20 * heatQ);
 
                 float H = saturate(max(Hl, Hg));
 
@@ -129,7 +144,7 @@ Shader "SolarSys/MagmaShell"
                 float molten = smoothstep(0.55, 1.0, Hl) * (0.55 + 0.45 * r3)
                              + w * smoothstep(0.72, 0.92, r3) * 0.6 * (0.3 + 0.7 * heatL);
 
-                float flick = 0.85 + 0.15 * sin(_Time.y * 7.0 + r2 * 12.0);
+                float flick = 0.95 + 0.05 * sin(_Time.y * 3.0 + r2 * 12.0);
                 float3 cool = float3(0.55, 0.06, 0.0);
                 float3 warm = float3(1.0, 0.45, 0.08);
                 float3 white = float3(1.0, 0.92, 0.7);
@@ -143,13 +158,83 @@ Shader "SolarSys/MagmaShell"
 
                 float3 col = mag * (cracks * 3.0 + molten * 2.2) * gmul * flick
                            + white * rim * 3.5
-                           + white * cracks * tip * 4.0;
+                           + warm * cracks * tip * 2.5;
 
                 float alpha = saturate(0.55 * charS + 0.35 * Hl) * (0.65 + 0.35 * r2);
 
                 float aG = _Dev * w * 0.7 * (0.65 + 0.35 * r2);
                 alpha = 1.0 - (1.0 - alpha) * (1.0 - aG);
+                                // ===== 3b) обугливание всей планеты (кинорежим): чернеет от места контакта, фронт тлеет =====
+                if (_CharOn > 0.5)
+                {
+                    float covC = 1.0 - smoothstep(_CharFront - 0.30, _CharFront, ang);
+                    if (covC > 0.002)
+                    {
+                        float nA = MgNoise(nOS * 6.0 + sd * 0.4);
+                        float ashV = lerp(0.010, 0.060, nA);
+                        float3 NwC = TransformObjectToWorldNormal(nOS);
+                        float ndlC = saturate(dot(NwC, normalize(_SunPositionWS - i.posWS)));
+                        float3 ashC = float3(ashV, ashV * 0.92, ashV * 0.85) * (0.15 + ndlC);
+                        float qc = (ang - _CharFront + 0.04) / 0.05;
+                        float frontC = exp(-qc * qc);
+                        float emb = smoothstep(0.64, 0.92, r1) * covC * 0.35 * _CharAmt;
+                        float aC = saturate(covC * _CharAmt * (0.80 + 0.20 * nA));
+                        float3 rgbC = ashC * aC + warm * (frontC * 2.2 + emb);
+                        col = col + rgbC * (1.0 - alpha);          // трещины и жар остаются поверх пепла
+                        alpha = alpha + aC * (1.0 - alpha);
+                    }
+                }
 
+                // ===== 4) океан магмы (режим «реалистичный удар») =====
+                if (_OceanOn > 0.5)
+                {
+                    float covO = (1.0 - smoothstep(_OceanFront - 0.10, _OceanFront, ang))
+                               * (1.0 - smoothstep(_OceanMax - 0.12, _OceanMax, ang));
+                    if (covO > 0.002)
+                    {
+                        float ageO = max((_OceanFront - ang) / max(_OceanRate, 1e-9), 0.0);   // секунд с прихода фронта
+                        float Tm = exp(-ageO / max(_OceanTau, 1.0));                          // 1: только что расплавлено
+                        float tt = _Time.y * 0.03;
+                        float c1 = MgNoise(nOS * 5.0 + sd + float3(tt, -0.7 * tt, 0.5 * tt));
+                        float c2 = MgNoise(nOS * 11.0 - sd + float3(-1.3 * tt, tt, 0.0));
+                        float conv = c1 * 0.65 + c2 * 0.35;                                   // конвекция, медленно плывёт
+
+                        float crust = saturate((0.55 - Tm) * 2.8 + (conv - 0.5) * 1.5);       // корка растёт пятнами по мере остывания
+                        float Tl = saturate(Tm * (0.85 + 0.3 * conv));
+                        float3 hot = lerp(cool, warm, saturate(Tl * 1.5));
+                        hot = lerp(hot, white, saturate((Tl - 0.7) * 3.0));
+                        float3 moltenCol = hot * (0.8 + 1.2 * Tl) * (0.8 + 0.4 * conv) * _OceanGlow;
+
+                        float rid = MgRidged(nOS * 4.0 + sd * 0.7);
+                        float crackG = smoothstep(0.55, 0.85, rid) * (0.3 + 0.7 * Tl);        // светящиеся швы между плитами корки
+                        float3 Nw = TransformObjectToWorldNormal(nOS);
+                        float ndl = saturate(dot(Nw, normalize(_SunPositionWS - i.posWS)));
+                        float3 crustCol = float3(0.020, 0.016, 0.013) * (0.3 + 1.2 * ndl);
+                        float3 surf = lerp(moltenCol, crustCol + hot * crackG * 2.4 * _OceanGlow, crust);
+
+                        float aO = covO * 0.98;
+                        col = surf * aO + col * (1.0 - aO);
+                        alpha = aO + alpha * (1.0 - aO);
+
+                        float qf = (ang - _OceanFront) / 0.04;
+                        float edgeO = 1.0 - smoothstep(_OceanMax - 0.12, _OceanMax, ang);
+                        col += float3(1.0, 0.75, 0.4) * exp(-qf * qf) * edgeO * 2.5 * _OceanGlow;   // светящаяся кромка фронта
+                    }
+                }
+                                // ===== 5) лавовая чаша на месте оторвавшихся плит =====
+                if (_HoleAng > 0.001)
+                {
+                    float edgeN = (MgNoise(nOS * 7.0 + sd) - 0.5) * 0.16;
+                    float hole = 1.0 - smoothstep(_HoleAng - 0.05, _HoleAng, ang + edgeN);
+                    float crackH = saturate(smoothstep(0.55, 0.85, r1) + 0.5 * smoothstep(0.65, 0.90, r2));
+                    float heatH = 0.35 + 0.65 * saturate(_Scar);
+                    float3 lava = lerp(float3(0.5, 0.05, 0.0), float3(1.0, 0.55, 0.12), saturate(0.25 + 0.7 * crackH + 0.5 * r3));
+                    float qh = (ang + edgeN - _HoleAng + 0.02) / 0.035;
+                    float rimH = exp(-qh * qh);
+                    float3 holeCol = lava * (0.7 + crackH * 2.4) * heatH * flick;
+                    col = holeCol * hole + col * (1.0 - hole) + warm * rimH * 2.5 * heatH;
+                    alpha = 1.0 - (1.0 - alpha) * (1.0 - hole * 0.97);
+                }
                 return float4(col, alpha);
             }
             ENDHLSL

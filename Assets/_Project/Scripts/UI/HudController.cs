@@ -339,6 +339,7 @@ public class HudController : MonoBehaviour
         Chip(chips, "Обзор системы", _ => orbits.Overview());
         Chip(chips, "Скриншот", _ => StartCoroutine(Photo()));
 
+
         AddSlider(p, "Поле зрения", 20f, 100f, () => sim.spaceCamera.GetComponent<Camera>().fieldOfView,
                   v => sim.spaceCamera.GetComponent<Camera>().fieldOfView = v, v => $"{v:F0}°");
         AddSlider(p, "Скорость камеры", 0.001f, 1000f, () => (float)sim.spaceCamera.speedMultiplier,
@@ -423,6 +424,9 @@ public class HudController : MonoBehaviour
         });
         Chip(row, "Замедление перед ударом", _ => sim.autoSlowMo = !sim.autoSlowMo, () => sim.autoSlowMo);
         Chip(row, "Завершить слияние", _ => sim.FinishGiant());
+        Chip(row, "Распад планет", _ => PlanetShatter.Enabled = !PlanetShatter.Enabled, () => PlanetShatter.Enabled);
+        Chip(row, "Реалистичный удар", _ => ContactSim.Realistic = !ContactSim.Realistic, () => ContactSim.Realistic);
+        Chip(row, "Кинематографичный удар", _ => ContactSim.Cinematic = !ContactSim.Cinematic, () => ContactSim.Cinematic);
 
         impactLabel = L("", 13, Txt);
         impactLabel.style.whiteSpace = WhiteSpace.Normal;

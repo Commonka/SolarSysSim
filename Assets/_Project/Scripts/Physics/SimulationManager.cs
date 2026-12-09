@@ -14,6 +14,8 @@ public class PlanetSkin
 
 public class SimulationManager : MonoBehaviour
 {
+    readonly List<PlanetShatter> shatters = new List<PlanetShatter>();
+    public void RegisterShatter(PlanetShatter s) { shatters.Add(s); }
     public enum IntegratorType { Euler, Leapfrog, RK4 }
     [Header("Текстуры тел (ключ = имя тела или CelestialBody.skin)")]
     public PlanetSkin[] skins;
@@ -113,6 +115,28 @@ public class SimulationManager : MonoBehaviour
         spaceCamera.position = earth.position + new Vector3d(-25000, 8000, 0);
         spaceCamera.LookAt(earth.position);
         SetFollow(earthIdx);
+        PlanetShatter.Warmup();
+    }
+    // Текстуры для кусков распавшейся планеты: Земля берёт свои карты, остальные тела свой skin
+    public void GetShardSource(CelestialBody b, out Texture day, out Texture night, out Color tint, out float lon)
+    {
+        day = null; night = null; tint = Color.white; lon = 0f;
+        if (b.name == "Earth" && earthMaterial != null)
+        {
+            if (earthMaterial.HasProperty("_DayMap")) day = earthMaterial.GetTexture("_DayMap");
+            if (earthMaterial.HasProperty("_NightMap")) night = earthMaterial.GetTexture("_NightMap");
+            if (earthMaterial.HasProperty("_LonOffset")) lon = earthMaterial.GetFloat("_LonOffset");
+            return;
+        }
+        var skin = FindSkin(b);
+        if (skin != null)
+        {
+            day = skin.albedo;
+            tint = (skin.tint.r + skin.tint.g + skin.tint.b) < 0.001f ? Color.white : skin.tint;
+            lon = skin.lonOffset;
+            return;
+        }
+        tint = b.color;
     }
 
     void OnDestroy()
@@ -403,6 +427,7 @@ public class SimulationManager : MonoBehaviour
             dt = CollisionSystem.PlanStep(Bodies, dt, out int ci, out int cj);
             integrator.Step(Bodies, dt);
             simTime += dt;
+            foreach (var sh in shatters) sh.Advance(dt);
             remaining -= dt;
 
             if (contact != null)
@@ -428,6 +453,7 @@ public class SimulationManager : MonoBehaviour
         spaceCamera.Tick(Bodies);
         UpdateVisuals();
         contact?.Present(spaceCamera.position);
+        foreach (var sh in shatters) sh.Present(spaceCamera.position);
     }
 
     void HandleCollision(int i, int j)

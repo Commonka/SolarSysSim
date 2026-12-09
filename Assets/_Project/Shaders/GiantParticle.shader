@@ -40,7 +40,7 @@ Shader "SolarSys/GiantParticle"
                                   (vid == 2 || vid == 3 || vid == 5) ? 1.0 : -1.0);
                 float3 right = UNITY_MATRIX_V[0].xyz;
                 float3 up = UNITY_MATRIX_V[1].xyz;
-                float3 wp = ctr + (right * c.x + up * c.y) * p.w;
+                float3 wp = ctr + (right * c.x + up * c.y) * max(p.w, 0.0);
                 o.positionCS = TransformWorldToHClip(wp);
                 o.uv = c;
                 o.col = _Col[iid];

@@ -51,7 +51,7 @@ Shader "SolarSys/Earth"
 
             float3 _SunPositionWS;
 
-            struct Attributes { float4 positionOS:POSITION; };
+            struct Attributes { float4 positionOS:POSITION; float3 normalOS:NORMAL; };
             struct Varyings {
                 float4 positionHCS:SV_POSITION;
                 float3 dirOS:TEXCOORD0;
@@ -67,7 +67,7 @@ Shader "SolarSys/Earth"
                 o.positionHCS = vi.positionCS;
                 o.positionWS  = vi.positionWS;
                 o.dirOS = i.positionOS.xyz;
-                o.normalWS = TransformObjectToWorldNormal(normalize(i.positionOS.xyz));
+                o.normalWS = TransformObjectToWorldNormal(i.normalOS);
                 o.viewDirWS = _WorldSpaceCameraPos.xyz - vi.positionWS;
                 return o;
             }

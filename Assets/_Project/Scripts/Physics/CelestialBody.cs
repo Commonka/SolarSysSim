@@ -5,6 +5,7 @@ public enum BodyKind { Star, Planet, Moon, Impactor }
 [Serializable]
 public class CelestialBody
 {
+    [NonSerialized] public bool shattered;
     public string name;
     public double mass;        // кг
     public double radius;      // км
