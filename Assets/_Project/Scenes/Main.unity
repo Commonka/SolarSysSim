@@ -460,15 +460,35 @@ MonoBehaviour:
   skins:
   - key: Moon
     albedo: {fileID: 2800000, guid: f69981754479a31498199d018f16df3f, type: 3}
-    tint: {r: 0, g: 0, b: 0, a: 0}
-    lonOffset: 0
+    tint: {r: 1, g: 1, b: 1, a: 0}
+    lonOffset: 0.00024000091
   - key: Mercury
     albedo: {fileID: 2800000, guid: ec6a17c060375fd41a60c24303d8ab6b, type: 3}
-    tint: {r: 0, g: 0, b: 0, a: 0}
+    tint: {r: 1, g: 1, b: 1, a: 0}
     lonOffset: 0
   - key: Saturn
     albedo: {fileID: 2800000, guid: 147f42eea3cf2454083583eef41cab12, type: 3}
-    tint: {r: 0, g: 0, b: 0, a: 0}
+    tint: {r: 1, g: 1, b: 1, a: 0}
+    lonOffset: 0
+  - key: Jupiter
+    albedo: {fileID: 2800000, guid: 1598e51bca19cfb4881a1f61a18b9f7f, type: 3}
+    tint: {r: 1, g: 1, b: 1, a: 0}
+    lonOffset: 0
+  - key: Mars
+    albedo: {fileID: 2800000, guid: 05cbe40af3d82ef4180dd53e43f5bbf7, type: 3}
+    tint: {r: 1, g: 1, b: 1, a: 0}
+    lonOffset: 0
+  - key: Venus
+    albedo: {fileID: 2800000, guid: 409b8654b3e42464aaee8c1ce151fad7, type: 3}
+    tint: {r: 1, g: 1, b: 1, a: 0}
+    lonOffset: 0
+  - key: Uranus
+    albedo: {fileID: 2800000, guid: f277eb4d73aa7fc4bb37cbfd524ca578, type: 3}
+    tint: {r: 1, g: 1, b: 1, a: 0}
+    lonOffset: 0
+  - key: Neptune
+    albedo: {fileID: 2800000, guid: 6341905f8615a8c46a2ed921e2e3c8d5, type: 3}
+    tint: {r: 1, g: 1, b: 1, a: 0}
     lonOffset: 0
   surfaceShader: {fileID: 0}
   spaceCamera: {fileID: 330585548}

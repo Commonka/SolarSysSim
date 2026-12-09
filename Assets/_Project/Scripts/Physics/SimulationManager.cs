@@ -80,21 +80,7 @@ public class SimulationManager : MonoBehaviour
         return null;
     }
 
-    Material MakeSkinMaterial(PlanetSkin s)
-    {
-        var sh = surfaceShader != null ? surfaceShader : Shader.Find("SolarSys/PlanetSurface");
-        if (sh == null)
-        {
-            if (!skinWarned) { skinWarned = true; Debug.LogWarning("Шейдер SolarSys/PlanetSurface не найден: текстуры тел не применены."); }
-            return null;
-        }
-        var m = new Material(sh);
-        m.SetTexture("_MainTex", s.albedo);
-        Color tint = (s.tint.r + s.tint.g + s.tint.b) < 0.001f ? Color.white : s.tint;
-        m.SetColor("_Tint", tint);
-        m.SetFloat("_LonOffset", s.lonOffset);
-        return m;
-    }
+    
 
     // ===================== Старт =====================
 
@@ -287,10 +273,11 @@ public class SimulationManager : MonoBehaviour
         go.transform.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
 
         Material skinMat = null;
+        PlanetLook look = null;
         if (!(isRootSun || b.isStar) && !(b.name == "Earth" && earthMaterial != null))
         {
             var skin = FindSkin(b);
-            if (skin != null) skinMat = MakeSkinMaterial(skin);
+            if (skin != null) skinMat = PlanetFX.BuildMaterial(skin, b, surfaceShader, out look);
         }
 
         if (isRootSun || b.isStar)
@@ -325,6 +312,8 @@ public class SimulationManager : MonoBehaviour
             r.material = m;
         }
         b.visual = go.transform;
+
+        if (look != null && look.rings) PlanetFX.AttachRings(go.transform, look);
     }
 
     static Mesh unitSphereMesh;
