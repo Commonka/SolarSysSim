@@ -20,6 +20,10 @@ public class AtmosphereShell : MonoBehaviour
     [Range(0f, 0.99f)] public float mieG = 0.76f;
     [Range(0f, 1f)] public float extinction = 0.8f;
 
+    [Header("Цвет (по умолчанию как у Земли)")]
+    public Vector3 betaR = new Vector3(5.5f, 13f, 22.4f);   // рассеяние Рэлея по каналам RGB
+    public Color mieColor = Color.white;                     // оттенок дымки Ми
+
     const double UnitsPerKm = 0.001;
     CelestialBody body;
     Transform shell;
@@ -70,6 +74,8 @@ public class AtmosphereShell : MonoBehaviour
         mat.SetFloat("_MieScale", mieScale);
         mat.SetFloat("_MieG", mieG);
         mat.SetFloat("_Extinction", extinction);
+        mat.SetVector("_BetaR", new Vector4(betaR.x, betaR.y, betaR.z, 0f));
+        mat.SetVector("_BetaM", new Vector4(21f * mieColor.r, 21f * mieColor.g, 21f * mieColor.b, 0f));
         mat.SetFloat("_SampleScale", Mathf.Sqrt(2f * rp * heightR));
     }
 }

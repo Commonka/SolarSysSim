@@ -64,6 +64,8 @@ public class HudController : MonoBehaviour
     public SunGlare sunGlare;
     public SunLensFlare sunLensFlare;
     public SkySetup sky;
+    public CinematicPost post;               // bloom/тонмаппинг (создаётся EffectsBootstrap)
+    public PlanetAtmospheres planetAtmo;     // атмосферы остальных планет
 
     [Tooltip("Panel Settings с назначенной темой. Перетащи сюда Assets/HudPanel.asset")]
     public PanelSettings panelSettings;
@@ -110,6 +112,8 @@ public class HudController : MonoBehaviour
         if (!sunGlare) sunGlare = FindAnyObjectByType<SunGlare>();
         if (!sunLensFlare) sunLensFlare = FindAnyObjectByType<SunLensFlare>();
         if (!sky) sky = FindAnyObjectByType<SkySetup>();
+        if (!post) post = FindAnyObjectByType<CinematicPost>();
+        if (!planetAtmo) planetAtmo = FindAnyObjectByType<PlanetAtmospheres>();
 
         if (!panelSettings)
         {
@@ -353,6 +357,8 @@ public class HudController : MonoBehaviour
         if (sunGlare) Chip(chips, "Блики солнца", _ => sunGlare.show = !sunGlare.show, () => sunGlare.show);
         if (sunLensFlare) Chip(chips, "Переливы линз", _ => sunLensFlare.show = !sunLensFlare.show, () => sunLensFlare.show);
         if (atmosphere) Chip(chips, "Атмосфера", _ => atmosphere.show = !atmosphere.show, () => atmosphere.show);
+        if (post) Chip(chips, "Bloom и цвет", _ => post.show = !post.show, () => post.show);
+        if (planetAtmo) Chip(chips, "Атмосферы планет", _ => planetAtmo.show = !planetAtmo.show, () => planetAtmo.show);
         if (sky) Chip(chips, "Звёздное небо", _ => { stars = !stars; ApplyStars(); }, () => stars);
 
         if (sunGlare)
@@ -364,6 +370,14 @@ public class HudController : MonoBehaviour
             AddSlider(p, "Яркость переливов", 0f, 5f, () => sunLensFlare.intensity, v => sunLensFlare.intensity = v, v => $"{v:F2}");
         if (atmosphere)
             AddSlider(p, "Свечение атмосферы", 0f, 20f, () => atmosphere.sunIntensity, v => atmosphere.sunIntensity = v, v => $"{v:F1}");
+
+        if (post)
+        {
+            AddSlider(p, "Сила bloom", 0f, 3f, () => post.bloomIntensity, v => post.bloomIntensity = v, v => $"{v:F2}");
+            AddSlider(p, "Порог bloom", 0.3f, 3f, () => post.bloomThreshold, v => post.bloomThreshold = v, v => $"{v:F2}");
+            AddSlider(p, "Насыщенность", -50f, 50f, () => post.saturation, v => post.saturation = v, v => $"{v:F0}");
+            AddSlider(p, "Виньетка", 0f, 0.6f, () => post.vignette, v => post.vignette = v, v => $"{v:F2}");
+        }
 
         AddSlider(p, "Прозрачность орбит", 0.1f, 3f, () => orbits.opacityMul, v => orbits.opacityMul = v, v => $"×{v:F1}");
         AddSlider(p, "Яркость пояса", 0.2f, 6f, () => belt.brightness, v => belt.brightness = v, v => $"{v:F1}");

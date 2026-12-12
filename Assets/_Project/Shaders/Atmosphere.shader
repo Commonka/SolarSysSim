@@ -12,6 +12,8 @@ Shader "SolarSys/Atmosphere"
         _MieG ("Mie Anisotropy", Range(0, 0.99)) = 0.76
         _Extinction ("Extinction", Range(0, 1)) = 0.8
         _SampleScale ("Sample Scale", Float) = 0.5
+        _BetaR ("Rayleigh color coeffs (RGB)", Vector) = (5.5, 13.0, 22.4, 0)
+        _BetaM ("Mie color coeffs (RGB)", Vector) = (21, 21, 21, 0)
     }
     SubShader
     {
@@ -32,6 +34,7 @@ Shader "SolarSys/Atmosphere"
                 float _PlanetRadius, _AtmoRadius, _HeightR, _HeightM;
                 float _SunIntensity, _RayleighScale, _MieScale, _MieG;
                 float _Extinction, _SampleScale;
+                float4 _BetaR, _BetaM;
             CBUFFER_END
 
             float3 _SunPositionWS;
@@ -106,8 +109,8 @@ Shader "SolarSys/Atmosphere"
                 float dw = (wb - wa) / SAMPLES;
 
                 float3 L = normalize(_SunPositionWS - C);
-                float3 betaR = float3(5.5, 13.0, 22.4) * _RayleighScale;   // 1/единицу (1 ед. = 1000 км)
-                float betaM = 21.0 * _MieScale;
+                float3 betaR = _BetaR.rgb * _RayleighScale;   // 1/единицу (1 ед. = 1000 км); у Земли (5.5, 13, 22.4)
+                float3 betaM = _BetaM.rgb * _MieScale;
 
                 float odR = 0.0, odM = 0.0;
                 float3 sumR = 0.0, sumM = 0.0;
@@ -155,7 +158,7 @@ Shader "SolarSys/Atmosphere"
                 float3 col = (sumR * betaR * phaseR + sumM * betaM * phaseM) * _SunIntensity;
 
                 // Атмосфера ещё и приглушает то, что за ней (звёзды у лимба, поверхность)
-                float T = exp(-(betaR.g * odR + betaM * 1.1 * odM));
+                float T = exp(-(betaR.g * odR + betaM.g * 1.1 * odM));
                 return float4(col, saturate(1.0 - T) * _Extinction);
             }
             ENDHLSL
