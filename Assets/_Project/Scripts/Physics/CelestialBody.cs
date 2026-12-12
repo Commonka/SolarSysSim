@@ -23,6 +23,7 @@ public class CelestialBody
     [NonSerialized] public bool recolor;   // перекрашивать звезду по температуре
     [NonSerialized] public Transform visual;
     [NonSerialized] public Material material;
+    [NonSerialized] public float flatten;           // сплюснутость визуала (0..1), задаётся PlanetVisuals
     [NonSerialized] public Vector3d visualOffset;   // сдвиг только визуала (плавное слияние без скачка)
     [NonSerialized] public Color color = Color.white;
     public BodyKind kind = BodyKind.Planet;

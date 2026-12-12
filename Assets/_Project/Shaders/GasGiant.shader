@@ -29,6 +29,7 @@ Shader "SolarSys/GasGiant"
         _RingOn ("Ring shadow on", Float) = 0
         _RingIn ("Ring inner (planet radii)", Float) = 1.24
         _RingOut ("Ring outer", Float) = 2.27
+        _RingShadow ("Ring shadow strength", Range(0, 1)) = 0.6
         [HDR] _EmissionColor ("Emission", Color) = (0,0,0,1)
     }
     SubShader
@@ -56,7 +57,7 @@ Shader "SolarSys/GasGiant"
                 float _LonOffset, _UseTex, _Exposure, _Ambient, _Terminator, _LimbDark, _HazeStrength;
                 float _JetSpeed, _JetBands, _FlowCycle, _Warp, _WarpScale;
                 float _StormOn, _StormLon, _StormLat, _StormSwirl, _Ovals;
-                float _RingOn, _RingIn, _RingOut;
+                float _RingOn, _RingIn, _RingOut, _RingShadow;
             CBUFFER_END
 
             float3 _SunPositionWS;
@@ -225,7 +226,11 @@ Shader "SolarSys/GasGiant"
                 if (t <= 0.0) return 1.0;
                 float3 H = P + Ls * t;
                 float rho = length(H - C) / max(Rw, 1e-5);
-                return exp(-RingDensity(rho) * 2.2 * 1.2);
+                // полутень: диск Солнца не точка, поэтому край тени размывается (5 отсчётов вдоль радиуса колец)
+                float dr = 0.02;
+                float dens = RingDensity(rho - 2.0 * dr) * 0.1 + RingDensity(rho - dr) * 0.2 + RingDensity(rho) * 0.4
+                           + RingDensity(rho + dr) * 0.2 + RingDensity(rho + 2.0 * dr) * 0.1;
+                return exp(-dens * 2.6 * _RingShadow);
             }
 
             float4 frag(Varyings i) : SV_Target
@@ -254,7 +259,7 @@ Shader "SolarSys/GasGiant"
                 float2 llB = Distort(ll0, ph1 - 0.5, nOS, oval1);
                 float3 albedo = lerp(SampleBase(llA, gx, gy), SampleBase(llB, gx, gy), w);
                 float oval = lerp(oval0, oval1, w);
-                albedo = lerp(albedo, float3(0.92, 0.90, 0.85), saturate(oval) * 0.5 * saturate(_Ovals));
+                albedo = albedo * (1.0 + 0.30 * saturate(oval) * saturate(_Ovals));   // слегка светлее, но с цветом облаков (без белых «пятен»)
 
                 // главный шторм: цвет ядра, спиральные рукава, светлый воротник
                 if (_StormOn > 0.5)

@@ -212,7 +212,8 @@ public class SimulationManager : MonoBehaviour
 
     public void ApplyScale(CelestialBody b)
     {
-        if (b.visual != null) b.visual.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
+        float sc = (float)(2 * b.radius * UnitsPerKm);
+        if (b.visual != null) b.visual.localScale = new Vector3(sc, sc * (1f - b.flatten), sc);
     }
 
     public void ApplyThermal(CelestialBody b)
@@ -519,7 +520,8 @@ public class SimulationManager : MonoBehaviour
             Vector3d rel = (b.position + b.visualOffset - spaceCamera.position) * UnitsPerKm;
             b.visual.position = rel.ToVector3();
             b.visual.rotation = BodyRotation(b);
-            b.visual.localScale = Vector3.one * (float)(2 * b.radius * UnitsPerKm);
+            float sc = (float)(2 * b.radius * UnitsPerKm);
+            b.visual.localScale = new Vector3(sc, sc * (1f - b.flatten), sc);
         }
         spaceCamera.transform.position = Vector3.zero;
 
