@@ -29,6 +29,8 @@ public class SimulationManager : MonoBehaviour
     public Material planetMaterial;
     public Material earthMaterial;
     public bool useTestGrid = true;
+    [Tooltip("Минимальный размер тела на экране в пикселях (чтобы издалека планеты и Солнце не исчезали). 0 = выключено")]
+    public float minBodyPixels = 3f;
 
     [Header("Время")]
     public IntegratorType integratorType = IntegratorType.Leapfrog;
@@ -80,7 +82,7 @@ public class SimulationManager : MonoBehaviour
         return null;
     }
 
-    
+
 
     // ===================== Старт =====================
 
@@ -471,7 +473,7 @@ public class SimulationManager : MonoBehaviour
     void StartContact(CelestialBody t, CelestialBody p)
     {
         var ev = CollisionSystem.Describe(t, p);
-        ev.regime = "Гигантский удар: вдавливание, трещины, осколки";
+        ev.regime = "Giant impact: indentation, cracks, debris";
         LastImpact = ev; HasImpact = true;
         contact = new ContactSim(this, t, p);
         SetFollow(Array.IndexOf(Bodies, t));
@@ -505,13 +507,21 @@ public class SimulationManager : MonoBehaviour
     // Floating origin: камера в нуле, всё считается относительно неё в double
     void UpdateVisuals()
     {
-        double minSurf = double.MaxValue;
+        double minSurf = double.MaxValue, maxDist = 0;
         foreach (var b in Bodies)
         {
-            double d = ((b.position - spaceCamera.position).Magnitude - b.radius) * UnitsPerKm;
+            double dc = (b.position - spaceCamera.position).Magnitude;
+            double d = (dc - b.radius) * UnitsPerKm;
             if (d < minSurf) minSurf = d;
+            double far = (dc + b.radius) * UnitsPerKm;
+            if (far > maxDist) maxDist = far;
         }
         cam.nearClipPlane = (float)Math.Clamp(minSurf * 0.05, 0.01, 1000.0);
+        // Дальняя плоскость подстраивается под самое далёкое тело: иначе, отлетев дальше ~67 а.е., всё пропадает
+        cam.farClipPlane = (float)Math.Clamp(maxDist * 1.5, 1e7, 1e11);
+
+        // Размер пикселя на единичном расстоянии (для минимального экранного размера тел)
+        float pxWorld = 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(cam.pixelHeight, 1);
 
         for (int i = 0; i < Bodies.Length; i++)
         {
@@ -521,6 +531,8 @@ public class SimulationManager : MonoBehaviour
             b.visual.position = rel.ToVector3();
             b.visual.rotation = BodyRotation(b);
             float sc = (float)(2 * b.radius * UnitsPerKm);
+            // издалека тела не должны становиться меньше пикселя и пропадать
+            if (minBodyPixels > 0f) sc = Mathf.Max(sc, rel.ToVector3().magnitude * pxWorld * minBodyPixels);
             b.visual.localScale = new Vector3(sc, sc * (1f - b.flatten), sc);
         }
         spaceCamera.transform.position = Vector3.zero;
@@ -587,21 +599,21 @@ public class SimulationManager : MonoBehaviour
     {
         var sb = new System.Text.StringBuilder();
         if (contact != null)
-            sb.AppendLine($"Слияние: {contact.PhaseText}, обломков {contact.DebrisCount}");
+            sb.AppendLine($"Merge: {contact.PhaseText}, debris {contact.DebrisCount}");
         if (!double.IsInfinity(TimeToImpact))
-            sb.AppendLine($"До удара: {TimeToImpact:N0} с (темп ×{EffectiveTimeScale:N0})");
+            sb.AppendLine($"Time to impact: {TimeToImpact:N0} s (rate ×{EffectiveTimeScale:N0})");
         if (HasImpact)
         {
             var e = LastImpact;
-            sb.AppendLine($"Последний удар: {e.projectile.name} → {e.target.name}");
-            sb.AppendLine($"v = {e.speed:F1} км/с, угол {e.angleDeg:F0}°");
-            sb.AppendLine($"E = {e.energyJ:E2} Дж (≈{e.tntMegatons:E2} Мт TNT)");
-            sb.AppendLine($"Кратер: {(e.craterKm > 0 ? e.craterKm.ToString("F1") + " км" : "—")}");
-            sb.AppendLine($"E / U связи = {e.bindingRatio:E2}");
+            sb.AppendLine($"Last impact: {e.projectile.name} → {e.target.name}");
+            sb.AppendLine($"v = {e.speed:F1} km/s, angle {e.angleDeg:F0}°");
+            sb.AppendLine($"E = {e.energyJ:E2} J (≈{e.tntMegatons:E2} Mt TNT)");
+            sb.AppendLine($"Crater: {(e.craterKm > 0 ? e.craterKm.ToString("F1") + " km" : "—")}");
+            sb.AppendLine($"E / binding energy U = {e.bindingRatio:E2}");
             sb.Append(e.regime);
         }
         else if (sb.Length == 0)
-            sb.Append("Выберите тело (камера следует за ним), пресет и нажмите «Запустить».");
+            sb.Append("Select a body (the camera follows it), pick a preset and press \"Launch impactor\".");
         return sb.ToString();
     }
 
@@ -619,7 +631,7 @@ public class SimulationManager : MonoBehaviour
             float x = sp.x / s, y = (Screen.height - sp.y) / s;
             double dcam = (b.position - spaceCamera.position).Magnitude;
             GUI.Box(new Rect(x - 7, y - 7, 14, 14), GUIContent.none);
-            GUI.Label(new Rect(x + 12, y - 10, 320, 22), $"{b.name}  {dcam:N0} км");
+            GUI.Label(new Rect(x + 12, y - 10, 320, 22), $"{b.name}  {dcam:N0} km");
         }
     }
 }

@@ -6,6 +6,10 @@ public class SunLensFlare : MonoBehaviour
     public SimulationManager sim;
     public float intensity = 1.5f;
     public bool show = true;              // тумблер из HUD
+    public bool startVisible = false;     // по умолчанию выключены (включаются в HUD → Графика)
+    public bool distanceFade = true;      // яркость зависит от расстояния до Солнца
+    [Range(0f, 2f)] public float distanceExponent = 1f;
+    public float minFactor = 0.08f, maxFactor = 2.5f;
 
     struct Ghost
     {
@@ -34,6 +38,7 @@ public class SunLensFlare : MonoBehaviour
 
     void Start()
     {
+        show = startVisible;
         cam = sim.spaceCamera.GetComponent<Camera>();
         var shader = Shader.Find("SolarSys/LensFlare");
 
@@ -101,6 +106,8 @@ public class SunLensFlare : MonoBehaviour
             fade *= SunVisibility(sim.spaceCamera.position);
         }
 
+        float k = distanceFade ? SunGlare.DistanceFactor(sim, distanceExponent, minFactor, maxFactor) : 1f;
+
         // Блики стоят чуть дальше near-плоскости (она динамическая)
         float dist = cam.nearClipPlane * 1.5f + 0.001f;
         float worldH = 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
@@ -117,7 +124,7 @@ public class SunLensFlare : MonoBehaviour
             quads[i].localScale = Vector3.one * (worldH * ghosts[i].size);
 
             mats[i].SetColor("_Color", ghosts[i].color);
-            mats[i].SetFloat("_Intensity", intensity * ghosts[i].gain * fade);
+            mats[i].SetFloat("_Intensity", intensity * ghosts[i].gain * fade * k);
         }
     }
 }

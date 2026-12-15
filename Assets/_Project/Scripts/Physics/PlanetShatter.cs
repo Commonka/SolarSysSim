@@ -12,7 +12,7 @@ public class PlanetShatter
     public static bool Enabled = true;
     public static int TargetPieces = 220;           // Classic
     public static int CapPieces = 220;              // Cinematic: плиты большой планеты
-    public static int ChunkPieces = 9;              // Cinematic: части малой планеты
+    public static int ChunkPieces = 56;             // Cinematic: части малой планеты (много мелких: планета разрушается полностью)
     public static double TimelineScale = 1.0;       // >1: весь сценарий медленнее
     public const double BreakTau = 1.0;             // момент раскола (Cinematic), в единицах времени пролёта
 
@@ -201,12 +201,15 @@ public class PlanetShatter
     float atmoOrig;
     bool swapped, adopted, skip, finished, disposed;
     int lastFrame = -1, buildPtr;
+    double BurstScale => kind == Kind.Chunks ? Math.Clamp(14.0 / Math.Max(n, 1), 0.25, 1.0) : 1.0;
     double heatT0 = -1, lastT = -1, cineTau;
 
     public double impactSpeed = 20.0;                         // км/с, задаёт ContactSim
     public Action<Vector3d, double, int> OnBurst;             // (позиция относительно якоря, размер км, число искр)
     public float ReleaseAngle { get; private set; }           // угол волны отрыва (для лавовой чаши), рад
     public Vector3 ContactDirLocal => contactL;
+    public float CapAngle => capAng;                          // угол «откушенной» области (Cap), рад
+    public Func<Vector3d, double> SurfaceFactor;              // множитель радиуса поверхности по направлению (вмятина от откуса)
 
     public bool Busy => !disposed && (kind == Kind.Classic ? !finished : cineTau < BusyEnd);
     public bool Active
@@ -591,7 +594,7 @@ public class PlanetShatter
                 p.vel = p.vel * Math.Exp(-h / (0.05 * unit));
                 p.absorbT += h;
                 p.scale = (float)(1.0 - Sm(p.absorbT / (0.35 * unit)));
-                if (p.scale <= 0.03f) { OnBurst?.Invoke(p.rel, p.size, 160); Kill(p); return; }
+                if (p.scale <= 0.03f) { OnBurst?.Invoke(p.rel, p.size, Math.Max(20, (int)(160 * BurstScale))); Kill(p); return; }
             }
 
             p.rel = p.rel + p.vel * h;
@@ -600,10 +603,11 @@ public class PlanetShatter
 
             if (kind == Kind.Chunks)
             {
-                if (!p.hit && r - 0.35 * p.size < Ra)
+                double raHit = SurfaceFactor != null ? Ra * Math.Clamp(SurfaceFactor(p.rel), 0.5, 1.05) : Ra;
+                if (!p.hit && r - 0.35 * p.size < raHit)
                 {
                     p.hit = true;
-                    OnBurst?.Invoke(p.rel, p.size, 420);              // вспышка при ударе о поверхность
+                    OnBurst?.Invoke(p.rel, p.size, Math.Max(40, (int)(420 * BurstScale)));   // вспышка при ударе о поверхность
                 }
             }
             else if (r < Ra * 0.995)

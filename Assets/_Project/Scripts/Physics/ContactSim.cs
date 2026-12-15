@@ -30,9 +30,9 @@ public class ContactSim
     Vector3d contactDirW = new Vector3d(0, 1, 0);
     public int DebrisCount => dn;
     public string PhaseText => phase == PhaseKind.Contact
-                                 ? (cine ? (held ? "трещины, раскол малой планеты" : "вхождение") : shatterMode ? "трещины и разрушение планет" : "вдавливание и деформация")
-                             : ShatterBusy ? (cineBreak ? "взрыв и разлёт осколков" : "разрушение планет")
-                             : settleT < settleDur ? "слияние" : (separated ? "разлёт" : "обломки оседают");
+                                 ? (cine ? (held ? "cracks, small planet splitting" : "penetration") : shatterMode ? "cracks and planet breakup" : "indentation and deformation")
+                             : ShatterBusy ? (cineBreak ? "explosion and debris spread" : "planet breakup")
+                             : settleT < settleDur ? "merging" : (separated ? "separation" : "debris settling");
 
     readonly SimulationManager sim;
     readonly System.Random rng = new System.Random();
@@ -49,6 +49,10 @@ public class ContactSim
     double breakAt, breakElapsed, bigDur, bigAcc, debrisDt;
     Vector3d holdV, plumeN, plumeC;
     double plumeRho;
+
+    // «откушенный» кусок большой планеты (кинорежим): остаётся навсегда
+    SphereDeformer biteDef;
+    float biteTh = -1f, biteDepth = -1f;
 
     // деформация (Realistic)
     SphereDeformer defA, defB;
@@ -224,6 +228,7 @@ public class ContactSim
         shA = A; shB = B;
         shA.impactSpeed = v0; shB.impactSpeed = v0;
         shA.OnBurst = SpawnBurst; shB.OnBurst = SpawnBurst;
+        shB.SurfaceFactor = BiteSurfaceFactor;       // осколки малой планеты влетают в чашу, а не зависают над ней
         held = true;
         holdV = vcom;
         a.velocity = holdV; b.velocity = holdV;
@@ -651,9 +656,40 @@ public class ContactSim
             if (f < 0.03f) DetachDeform();
         }
 
+        UpdateBite();
         if (cineBreak && matA != null && shA != null) matA.SetFloat("_HoleAng", shA.ReleaseAngle);   // лавовая чаша на месте оторвавшихся плит
         RenderDebris(camPos);
     }
+    // Откус: пока отрываются плиты, сама планета получает чашу с крутыми стенками и неровным «надкушенным» краем.
+    // Меш остаётся на планете после конца сценария.
+    double BiteSurfaceFactor(Vector3d dirRel)
+    {
+        if (biteDef == null || a.visual == null || dirRel.SqrMagnitude < 1e-12) return 1.0;
+        Vector3 dl = a.visual.InverseTransformDirection(dirRel.Normalized.ToVector3());
+        return biteDef.RadiusFactorAt(dl);
+    }
+
+    void UpdateBite()
+    {
+        if (!cineBreak || shA == null || a.visual == null) return;
+        float rel = shA.ReleaseAngle;
+        if (rel < 0.03f) return;
+        float full = shA.CapAngle + 0.1f;
+        if (biteDef == null)
+        {
+            biteDef = SphereDeformer.Attach(a.visual, 256, 128, true);
+            if (biteDef == null) return;
+        }
+        float k = Mathf.Clamp01(rel / full);
+        float amt = k * k * (3f - 2f * k);
+        float theta = Mathf.Min(rel, full) * 0.9f;
+        float depthMax = Mathf.Clamp(0.38f * Mathf.Sin(full * 0.9f), 0.10f, 0.40f);
+        float depth = depthMax * amt;
+        if (Mathf.Abs(theta - biteTh) < 0.006f && Mathf.Abs(depth - biteDepth) < 0.004f) return;
+        biteTh = theta; biteDepth = depth;
+        biteDef.ApplyBite(shA.ContactDirLocal, theta, depth, seed);
+    }
+
     // Обугливание обеих планет от точки контакта (кинорежим)
     void DriveChar()
     {

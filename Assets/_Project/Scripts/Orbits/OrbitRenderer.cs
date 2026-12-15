@@ -13,10 +13,11 @@ public class OrbitRenderer : MonoBehaviour
     public float widthFactor = 0.003f;
     public float alpha = 0.35f;
     public float opacityMul = 1f;            // слайдер «Прозрачность орбит» в HUD
+    public bool legacyButtons = false;       // старые IMGUI-кнопки слева (теперь есть в новом HUD)
     public Color tint = new Color(0.60f, 0.65f, 0.70f);
 
     const double UnitsPerKm = 0.001;
-    const int SegPlanet = 8192;
+    const int SegPlanet = 2048;
     const int SegMoon = 720;
 
     class Orbit
@@ -24,6 +25,7 @@ public class OrbitRenderer : MonoBehaviour
         public CelestialBody body, center;
         public LineRenderer lr;
         public Color baseColor;
+        public Vector3[] pts;
     }
     readonly List<Orbit> orbits = new List<Orbit>();
     Material mat;
@@ -69,7 +71,8 @@ public class OrbitRenderer : MonoBehaviour
             body = body,
             center = center,
             lr = lr,
-            baseColor = Color.Lerp(body.color, tint, 0.55f)
+            baseColor = Color.Lerp(body.color, tint, 0.55f),
+            pts = new Vector3[seg]
         });
     }
 
@@ -129,6 +132,7 @@ public class OrbitRenderer : MonoBehaviour
             if (!on) continue;
 
             o.lr.transform.position = ((o.center.position - cam) * UnitsPerKm).ToVector3();
+            FitOrbit(o);
 
             double d = (o.body.position - cam).Magnitude * UnitsPerKm;
             bool hl = ReferenceEquals(Highlight, o.body);
@@ -141,9 +145,65 @@ public class OrbitRenderer : MonoBehaviour
         }
     }
 
-    // Кнопки слева: BodyInspector.OverUI учитывает эту область (y 125..200)
+    // Мгновенный (оскулирующий) эллипс или гипербола по текущим положению и скорости тела:
+    // после толчка рукой, столкновения или смены массы Солнца линия показывает настоящую орбиту.
+    void FitOrbit(Orbit o)
+    {
+        Vector3d r = o.body.position - o.center.position;
+        Vector3d v = o.body.velocity - o.center.velocity;
+        double rm = r.Magnitude;
+        if (rm <= 0) return;
+        double mu = Constants.G * (o.center.mass + o.body.mass);
+        Vector3d h = Vector3d.Cross(r, v);
+        double hm = h.Magnitude;
+        if (hm < 1e-9 * rm) return;                       // радиальное падение: эллипса нет
+        Vector3d rh = r / rm;
+        Vector3d ev = Vector3d.Cross(v, h) / mu - rh;
+        double e = ev.Magnitude;
+        double eps = 0.5 * v.SqrMagnitude - mu / rm;
+        Vector3d hn = h / hm;
+        Vector3d pe = e > 1e-6 ? ev / e : rh;
+        Vector3d qe = Vector3d.Cross(hn, pe);
+        int n = o.pts.Length;
+
+        if (e < 0.9999 && eps < 0)
+        {
+            double a = -mu / (2 * eps);
+            double b = a * System.Math.Sqrt(1 - e * e);
+            double dE = 2 * System.Math.PI / n;
+            double c = 1, sn = 0, cd = System.Math.Cos(dE), sd = System.Math.Sin(dE);
+            for (int k = 0; k < n; k++)
+            {
+                double x = a * (c - e), y = b * sn;
+                o.pts[k] = ((pe * x + qe * y) * UnitsPerKm).ToVector3();
+                double c2 = c * cd - sn * sd; sn = sn * cd + c * sd; c = c2;
+            }
+            o.lr.loop = true;
+        }
+        else
+        {
+            double ee = System.Math.Max(e, 1.0001);
+            double a = eps < 0 ? mu / (2 * -eps) : mu / (2 * System.Math.Max(eps, 1e-12));   // |a|
+            double rMax = rm * 60;
+            double ch = System.Math.Min((rMax / a + 1) / ee, 1e6);
+            double Hm = ch > 1 ? System.Math.Log(ch + System.Math.Sqrt(ch * ch - 1)) : 0.5;
+            double bb = a * System.Math.Sqrt(ee * ee - 1);
+            for (int k = 0; k < n; k++)
+            {
+                double Hh = -Hm + 2 * Hm * k / (n - 1);
+                double x = a * (ee - System.Math.Cosh(Hh));
+                double y = bb * System.Math.Sinh(Hh);
+                o.pts[k] = ((pe * x + qe * y) * UnitsPerKm).ToVector3();
+            }
+            o.lr.loop = false;
+        }
+        o.lr.SetPositions(o.pts);
+    }
+
+    // Старые кнопки слева: по умолчанию выключены, их заменил HudController
     void OnGUI()
     {
+        if (!legacyButtons) return;
         float s = Mathf.Max(0.5f, Screen.height / 1080f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
         showOrbits = GUI.Toggle(new Rect(10, 130, 220, 28), showOrbits, "  Орбиты (O)", GUI.skin.button);

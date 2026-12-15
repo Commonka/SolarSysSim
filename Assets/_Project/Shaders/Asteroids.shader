@@ -20,7 +20,8 @@ Shader "SolarSys/Asteroids"
 
             float4 _Tint;
             float3 _SunRel;       // Солнце относительно камеры, ед. сцены
-            float _SimDays, _SizeExag, _MinPixels, _FarAlpha, _Brightness;
+            float _AScale, _TScale;
+            float _SimDays, _SizeExag, _MinPixels, _FarAlpha, _Brightness, _Sparkle;
 
             struct Attributes { float3 positionOS : POSITION; float2 uv : TEXCOORD0; uint id : SV_InstanceID; };
             struct Varyings
@@ -38,12 +39,13 @@ Shader "SolarSys/Asteroids"
                 Ast s = _Asteroids[v.id];
 
                 // Уравнение Кеплера: M -> E (Ньютон)
-                float M = 6.2831853 * frac(s.phase0 + _SimDays / s.periodDays);
+                float M = 6.2831853 * frac(s.phase0 + _SimDays / (s.periodDays * _TScale));
                 float E = M + s.e * sin(M);
                 [unroll] for (int k = 0; k < 5; k++)
                     E -= (E - s.e * sin(E) - M) / (1.0 - s.e * cos(E));
 
-                float3 rv = s.P * (s.a * (cos(E) - s.e)) + s.Q * (s.a * sqrt(1.0 - s.e * s.e) * sin(E));
+                float aa = s.a * _AScale;
+                float3 rv = s.P * (aa * (cos(E) - s.e)) + s.Q * (aa * sqrt(1.0 - s.e * s.e) * sin(E));
                 float3 posRel = _SunRel + rv;                       // камера в нуле
 
                 // Размер: реальный, но не меньше _MinPixels
@@ -63,9 +65,13 @@ Shader "SolarSys/Asteroids"
                 o.uv = v.uv;
                 o.sunVS = mul((float3x3)UNITY_MATRIX_V, -normalize(rv));   // от астероида к Солнцу
                 o.detail = saturate(ratio);
-                o.alpha = max(saturate(ratio * ratio), _FarAlpha);
+                // разброс яркости: большинство частиц тусклые, редкие яркие (вместо ровных «комков»)
+                float u = frac(s.seed * 13.7);
+                float spark = lerp(1.0, 0.2 + 0.8 * u * u, _Sparkle);
+                o.alpha = max(saturate(ratio * ratio), _FarAlpha) * spark;
                 o.albedo = _Tint.rgb * lerp(0.4, 1.1, s.seed)
-                         * lerp(float3(1,1,1), float3(1.1,0.95,0.8), frac(s.seed * 7.31));
+                         * lerp(float3(1,1,1), float3(1.1,0.95,0.8), frac(s.seed * 7.31))
+                         * lerp(1.0, 1.6, _Sparkle);
                 return o;
             }
 

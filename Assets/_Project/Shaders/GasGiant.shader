@@ -26,6 +26,11 @@ Shader "SolarSys/GasGiant"
         _StormSwirl ("Storm swirl (rad)", Float) = 3.0
         _StormColor ("Storm color", Color) = (0.78, 0.3, 0.18, 1)
         _Ovals ("White ovals", Float) = 0.4
+        _Shear ("Shear vortices on jet borders", Float) = 0
+        _Chevron ("Venus-like chevron shift (rad per rad lat)", Float) = 0
+        _CloudDetail ("Cloud detail contrast", Float) = 0
+        _DetailScale ("Cloud detail scale", Float) = 6
+        _DetailSpeed ("Cloud detail drift (rad/s)", Float) = 0.02
         _RingOn ("Ring shadow on", Float) = 0
         _RingIn ("Ring inner (planet radii)", Float) = 1.24
         _RingOut ("Ring outer", Float) = 2.27
@@ -57,6 +62,7 @@ Shader "SolarSys/GasGiant"
                 float _LonOffset, _UseTex, _Exposure, _Ambient, _Terminator, _LimbDark, _HazeStrength;
                 float _JetSpeed, _JetBands, _FlowCycle, _Warp, _WarpScale;
                 float _StormOn, _StormLon, _StormLat, _StormSwirl, _Ovals;
+                float _Shear, _Chevron, _CloudDetail, _DetailScale, _DetailSpeed;
                 float _RingOn, _RingIn, _RingOut, _RingShadow;
             CBUFFER_END
 
@@ -105,6 +111,13 @@ Shader "SolarSys/GasGiant"
                             lerp(lerp(e,g,f.x), lerp(h,k,f.x), f.y), f.z);
             }
 
+            float GFbm(float3 p)
+            {
+                float a = 0.5, s = 0.0;
+                [unroll] for (int o = 0; o < 4; o++) { s += a * GNoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+                return s / 0.9375;
+            }
+
             float GHash2(float2 p)
             {
                 p = frac(p * float2(123.34, 456.21));
@@ -148,6 +161,18 @@ Shader "SolarSys/GasGiant"
                 float mid = 1.0 - smoothstep(0.9, 1.45, abs(ll.y));
                 ll.x += wx * _Warp * 4.0 * mid;
                 ll.y += wy * _Warp * 2.0 * mid;
+
+                // вихри на границах струй (сдвиговая неустойчивость): чем сильнее перепад скорости, тем больше завитков
+                if (_Shear > 0.0001)
+                {
+                    float dj = abs(Jet(ll.y + 0.03) - Jet(ll.y - 0.03));
+                    float3 p2 = dir * (_WarpScale * 2.6) + float3(k * 3.1, -k * 2.2, k * 1.3);
+                    float sx = GNoise(p2) - 0.5;
+                    float sy = GNoise(p2 + float3(7.7, 3.1, 9.4)) - 0.5;
+                    float sh = saturate(dj * 0.9) * mid;
+                    ll.x += sx * _Shear * 4.0 * sh;
+                    ll.y += sy * _Shear * 1.6 * sh;
+                }
 
                 if (_Ovals > 0.001)
                 {
@@ -259,6 +284,16 @@ Shader "SolarSys/GasGiant"
                 float2 llB = Distort(ll0, ph1 - 0.5, nOS, oval1);
                 float3 albedo = lerp(SampleBase(llA, gx, gy), SampleBase(llB, gx, gy), w);
                 float oval = lerp(oval0, oval1, w);
+                // мелкая облачная фактура, которая дрейфует с поясами; у Венеры ещё V-образный сдвиг (хорошо виден в ультрафиолете)
+                if (_CloudDetail > 0.001)
+                {
+                    float latv = ll0.y;
+                    float lonv = ll0.x - Jet(latv) * _DetailSpeed * _Time.y + _Chevron * abs(latv);
+                    float3 dd = DirFromLL(float2(lonv, latv));
+                    float3 pp = float3(dd.x, dd.y * 2.4, dd.z) * _DetailScale + float3(0, 0, _Time.y * 0.02);
+                    float st = GFbm(pp);
+                    albedo *= 1.0 + _CloudDetail * (st - 0.5) * 2.0;
+                }
                 albedo = albedo * (1.0 + 0.30 * saturate(oval) * saturate(_Ovals));   // слегка светлее, но с цветом облаков (без белых «пятен»)
 
                 // главный шторм: цвет ядра, спиральные рукава, светлый воротник

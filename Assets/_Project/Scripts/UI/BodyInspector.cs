@@ -9,24 +9,27 @@ public class BodyInspector : MonoBehaviour
     struct Preset { public string label; public double mass, radius, temp; public Color color; public bool star; public string skin; }
     static readonly Preset[] presets =
     {
-        new Preset { label = "Каменная планета", mass = Constants.EarthMass, radius = 6371,   temp = 288,  color = new Color(0.45f, 0.75f, 0.55f),skin = "Mercury" },
-        new Preset { label = "Газовый гигант",   mass = 1.898e27,            radius = 69911,  temp = 165,  color = new Color(0.85f, 0.65f, 0.45f),skin = "Saturn" },
-        new Preset { label = "Астероид",         mass = 1.5e20,              radius = 250,    temp = 170,  color = new Color(0.60f, 0.58f, 0.55f),skin = "Moon" },
-        new Preset { label = "Звезда",           mass = Constants.SunMass * 0.8, radius = 600000, temp = 4500, color = Color.white, star = true },
+        new Preset { label = "Rocky planet", mass = Constants.EarthMass, radius = 6371,   temp = 288,  color = new Color(0.45f, 0.75f, 0.55f),skin = "Mercury" },
+        new Preset { label = "Gas giant",   mass = 1.898e27,            radius = 69911,  temp = 165,  color = new Color(0.85f, 0.65f, 0.45f),skin = "Saturn" },
+        new Preset { label = "Asteroid",         mass = 1.5e20,              radius = 250,    temp = 170,  color = new Color(0.60f, 0.58f, 0.55f),skin = "Moon" },
+        new Preset { label = "Star",           mass = Constants.SunMass * 0.8, radius = 600000, temp = 4500, color = Color.white, star = true },
     };
-    static readonly string[] presetNames = { "Каменная планета", "Газовый гигант", "Астероид", "Звезда" };
+    static readonly string[] presetNames = { "Rocky planet", "Gas giant", "Asteroid", "Star" };
 
-    int presetIndex, counter = 1;
-    bool throwMode;
-    float spawnLog = 5f, orbitFactor = 1f, throwSpeed = 15f;
+    // Параметры создания тела: теперь ими управляет HudController (вкладка «Добавить»)
+    public int presetIndex;
+    public bool throwMode;
+    public float spawnLog = 5f, orbitFactor = 1f, throwSpeed = 15f;
+    int counter = 1;
 
-    Vector2 scroll;
-    Rect panel = new Rect(10, 205, 320, 600);
+    public bool showSelectionRing = false;   // голубое кольцо и подпись вокруг выбранного тела (выключено)
+
+    public static string[] PresetNames => presetNames;
+    public static int PresetCount => presets.Length;
+
     Texture2D ring;
     GUIStyle centered;
     Camera cam;
-    CelestialBody primary;       // кэшируется в Layout, чтобы набор контролов не менялся между Layout и Repaint
-    System.Action pending;       // действия из кнопок выполняем в Update (иначе IMGUI ругается на смену layout)
 
     void Start()
     {
@@ -42,7 +45,6 @@ public class BodyInspector : MonoBehaviour
         if (sim == null || sim.Bodies == null) return;
         if (cam == null) cam = sim.spaceCamera.GetComponent<Camera>();
 
-        if (pending != null) { var a = pending; pending = null; a(); }
         if (Selected != null && System.Array.IndexOf(sim.Bodies, Selected) < 0) Selected = null;
         OrbitRenderer.Highlight = Selected;
 
@@ -50,17 +52,9 @@ public class BodyInspector : MonoBehaviour
         if (mouse == null || kb == null) return;
 
         Vector2 mp = mouse.position.ReadValue();
-        if (mouse.leftButton.wasPressedThisFrame && !OverUI(mp) && !HudController.PointerOverUI) Pick(mp);
+        if (mouse.leftButton.wasPressedThisFrame && !HudController.PointerOverUI) Pick(mp);
         if (kb.nKey.wasPressedThisFrame) Spawn();
         if (kb.deleteKey.wasPressedThisFrame) DeleteSelected();
-    }
-
-    bool OverUI(Vector2 m)
-    {
-        float s = Scale();
-        var g = new Vector2(m.x / s, (Screen.height - m.y) / s);
-        return panel.Contains(g)
-            || (g.x < 235f && g.y > 125f && g.y < 200f);   // кнопки OrbitRenderer
     }
 
     float ScreenRadiusPx(CelestialBody b)
@@ -84,6 +78,11 @@ public class BodyInspector : MonoBehaviour
         }
         Selected = best;   // клик в пустоту снимает выделение
     }
+
+    // ===================== API для HudController =====================
+    public void Select(CelestialBody b) { Selected = b; }
+    public void SpawnNow() { Spawn(); }
+    public void DeleteSelectedBody() { DeleteSelected(); }
 
     // ===================== Создание / удаление =====================
     void Spawn()
@@ -133,146 +132,20 @@ public class BodyInspector : MonoBehaviour
         Selected = null;
     }
 
-    // ===================== GUI =====================
+    // ===================== GUI: только кольцо выделения (панели теперь в HudController) =====================
     void OnGUI()
     {
         if (sim == null || sim.Bodies == null || cam == null) return;
-        if (Event.current.type == EventType.Layout && Selected != null) primary = sim.FindPrimary(Selected);
-
         float s = Scale();
         GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-        panel = new Rect(10, 205, 320, Screen.height / s - 215);
-
-        DrawSelectionRing(s);
-
-        GUILayout.BeginArea(panel, GUI.skin.box);
-        scroll = GUILayout.BeginScrollView(scroll);
-        DrawSpawn();
-        GUILayout.Space(10);
-        if (Selected != null) DrawInspector();
-        else GUILayout.Label("Кликни по телу, чтобы редактировать его параметры.");
-        GUILayout.EndScrollView();
-        GUILayout.EndArea();
+        if (showSelectionRing) DrawSelectionRing(s);
     }
 
-    void DrawSpawn()
+    public static string FormatMass(double m)
     {
-        GUILayout.Label("— Новое тело (N) —");
-        presetIndex = GUILayout.SelectionGrid(presetIndex, presetNames, 2);
-        GUILayout.Label($"Дистанция перед камерой: {System.Math.Pow(10, spawnLog):N0} км");
-        spawnLog = GUILayout.HorizontalSlider(spawnLog, 3f, 9.5f);
-
-        throwMode = GUILayout.Toggle(throwMode, throwMode ? " Режим: бросок по взгляду" : " Режим: орбита вокруг главного тела", GUI.skin.button);
-        if (throwMode)
-        {
-            GUILayout.Label($"Скорость броска: {throwSpeed:F1} км/с");
-            throwSpeed = GUILayout.HorizontalSlider(throwSpeed, 1f, 100f);
-        }
-        else
-        {
-            GUILayout.Label($"Скорость: {orbitFactor:F2} × круговой");
-            orbitFactor = GUILayout.HorizontalSlider(orbitFactor, 0f, 1.6f);
-        }
-        if (GUILayout.Button("Создать")) pending = Spawn;
-    }
-
-    bool Slider(string label, string value, ref float v, float min, float max)
-    {
-        GUILayout.Label($"{label}: {value}");
-        float nv = GUILayout.HorizontalSlider(v, min, max);
-        if (nv != v) { v = nv; return true; }
-        return false;
-    }
-
-    static string FormatMass(double m)
-    {
-        if (m >= 0.1 * Constants.SunMass) return $"{m / Constants.SunMass:G3} масс Солнца";
-        if (m >= 0.01 * Constants.EarthMass) return $"{m / Constants.EarthMass:G3} масс Земли";
-        return $"{m:E2} кг";
-    }
-
-    void DrawInspector()
-    {
-        var b = Selected;
-        bool isRoot = b == sim.Bodies[0];
-        GUILayout.Label($"=== {b.name} ===");
-
-        // Масса
-        float lm = (float)System.Math.Log10(b.mass);
-        if (Slider("Масса", FormatMass(b.mass), ref lm, 15f, 33f)) { b.mass = System.Math.Pow(10, lm); sim.NotifyChanged(); }
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("×0.1")) { b.mass *= 0.1; sim.NotifyChanged(); }
-        if (GUILayout.Button("×0.5")) { b.mass *= 0.5; sim.NotifyChanged(); }
-        if (GUILayout.Button("×2")) { b.mass *= 2; sim.NotifyChanged(); }
-        if (GUILayout.Button("×10")) { b.mass *= 10; sim.NotifyChanged(); }
-        GUILayout.EndHorizontal();
-
-        // Радиус / объём / плотность
-        float lr = (float)System.Math.Log10(b.radius);
-        if (Slider("Радиус", $"{b.radius:N0} км", ref lr, 0f, 6.5f))
-        { b.radius = System.Math.Pow(10, lr); sim.ApplyScale(b); sim.NotifyChanged(); }
-        double vol = 4.0 / 3.0 * System.Math.PI * b.radius * b.radius * b.radius;   // км³
-        double rho = b.mass / (vol * 1e9);                                          // кг/м³
-        GUILayout.Label($"Объём: {vol:E2} км³ ({vol / 1.0832e12:G3} объёмов Земли)\nПлотность: {rho:N0} кг/м³");
-
-        // Температура
-        float lt = (float)System.Math.Log10(System.Math.Max(b.temperature, 3.0));
-        if (Slider("Температура", $"{b.temperature:N0} K", ref lt, 0.5f, 4.6f))
-        {
-            b.temperature = System.Math.Pow(10, lt);
-            if (b.isStar) b.recolor = true;
-            sim.ApplyThermal(b);
-        }
-        var old = GUI.color;
-        GUI.color = Blackbody.FromKelvin((float)b.temperature);
-        GUILayout.Box(GUIContent.none, GUILayout.Height(8));
-        GUI.color = old;
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Раскалить 2500 K")) { b.temperature = 2500; if (b.isStar) b.recolor = true; sim.ApplyThermal(b); }
-        if (GUILayout.Button("Охладить 100 K")) { b.temperature = 100; if (b.isStar) b.recolor = true; sim.ApplyThermal(b); }
-        GUILayout.EndHorizontal();
-
-        // Скорость относительно главного тела
-        if (primary != null)
-        {
-            Vector3d rel = b.position - primary.position;
-            Vector3d vr = b.velocity - primary.velocity;
-            double vc = System.Math.Sqrt(Constants.G * (primary.mass + b.mass) / rel.Magnitude);
-            float f = (float)(vr.Magnitude / vc);
-            GUILayout.Label($"Скорость отн. {primary.name}: {vr.Magnitude:F2} км/с\n(круговая {vc:F2}, убегания {vc * 1.4142:F2})");
-            if (Slider("× круговой скорости", $"{f:F2}", ref f, 0f, 2.5f) && vr.SqrMagnitude > 0)
-            { b.velocity = primary.velocity + vr.Normalized * (f * vc); sim.NotifyChanged(); }
-
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Круговая орбита"))
-            {
-                Vector3d h = Vector3d.Cross(rel, vr);
-                if (h.SqrMagnitude < 1e-12) h = new Vector3d(0, 1, 0);
-                Vector3d t = Vector3d.Cross(h.Normalized, rel).Normalized;   // направление движения
-                b.velocity = primary.velocity + t * vc;
-                sim.NotifyChanged();
-            }
-            if (GUILayout.Button("Стоп"))
-            { b.velocity = primary.velocity; sim.NotifyChanged(); }
-            GUILayout.EndHorizontal();
-        }
-        else GUILayout.Label("Центральное тело системы.");
-
-        // Вращение
-        float tilt = (float)b.axialTilt;
-        if (Slider("Наклон оси", $"{tilt:F1}°", ref tilt, 0f, 180f)) b.axialTilt = tilt;
-        float lp = (float)System.Math.Log10(System.Math.Max(System.Math.Abs(b.rotationPeriod) / 3600.0, 1.0));
-        if (Slider("Период вращения", $"{b.rotationPeriod / 3600.0:F1} ч", ref lp, 0f, 3.5f))
-            b.rotationPeriod = System.Math.Pow(10, lp) * 3600.0;
-
-        GUILayout.Space(6);
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("К телу")) pending = () => sim.GoToBody(b);
-        if (GUILayout.Button("Следовать")) pending = () => sim.Follow(b);
-        GUI.enabled = !isRoot;
-        if (GUILayout.Button("Удалить (Del)")) pending = DeleteSelected;
-        GUI.enabled = true;
-        GUILayout.EndHorizontal();
+        if (m >= 0.1 * Constants.SunMass) return $"{m / Constants.SunMass:G3} solar masses";
+        if (m >= 0.01 * Constants.EarthMass) return $"{m / Constants.EarthMass:G3} Earth masses";
+        return $"{m:E2} kg";
     }
 
     void DrawSelectionRing(float s)

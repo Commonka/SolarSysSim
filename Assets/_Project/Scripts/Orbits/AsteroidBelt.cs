@@ -33,6 +33,14 @@ public class AsteroidBelt : MonoBehaviour
     public float brightness = 2f;
     public Color tint = new Color(0.55f, 0.50f, 0.45f);
 
+    [Header("Тонкая настройка (новое)")]
+    [Range(0.3f, 1.5f)] public float fineness = 0.7f;     // множитель минимального размера точки: меньше = тоньше пыль
+    [Range(0f, 1f)] public float sparkle = 0.6f;          // разброс яркости: много тусклых частиц, редкие яркие
+    [Range(0f, 1f)] public float neutral = 0.5f;          // насколько обесцветить тон (0 = как в tint)
+    [Range(0.2f, 1.5f)] public float thickness = 0.55f;
+    [HideInInspector] public float orbitScale = 1f;    // растяжение орбит при потере массы Солнца (StellarEvolution)
+    [HideInInspector] public float periodScale = 1f;   // толщина пояса: множитель наклонения орбит
+
     struct Ast
     {
         public Vector3 P; public float a;       // a в ед. сцены (1 ед. = 1000 км)
@@ -62,8 +70,8 @@ public class AsteroidBelt : MonoBehaviour
 
         double mu = Constants.G * Constants.SunMass;              // км³/с²
         double sigE = meanEcc / 1.2533;                           // сигма Рэлея из среднего
-        double sigI = inclSigmaDeg * Math.PI / 180.0;
-        double maxI = maxInclDeg * Math.PI / 180.0;
+        double sigI = inclSigmaDeg * thickness * Math.PI / 180.0;
+        double maxI = maxInclDeg * thickness * Math.PI / 180.0;
         var rng = new System.Random(seed);
         var data = new Ast[count];
 
@@ -87,7 +95,8 @@ public class AsteroidBelt : MonoBehaviour
 
             data[i] = new Ast
             {
-                P = P, Q = Q,
+                P = P,
+                Q = Q,
                 a = (float)(aKm * UnitsPerKm),
                 e = (float)e,
                 phase0 = (float)rng.NextDouble(),
@@ -154,11 +163,15 @@ public class AsteroidBelt : MonoBehaviour
         Vector3d sunRel = (sim.Bodies[0].position - sim.spaceCamera.position) * UnitsPerKm;
         mpb.SetVector("_SunRel", sunRel.ToVector3());
         mpb.SetFloat("_SimDays", (float)(sim.SimTime / Constants.Day));
+        mpb.SetFloat("_AScale", orbitScale);
+        mpb.SetFloat("_TScale", periodScale);
         mpb.SetFloat("_SizeExag", sizeExaggeration);
-        mpb.SetFloat("_MinPixels", minPixels);
+        mpb.SetFloat("_MinPixels", minPixels * fineness);
+        mpb.SetFloat("_Sparkle", sparkle);
         mpb.SetFloat("_FarAlpha", farAlpha);
         mpb.SetFloat("_Brightness", brightness);
-        mpb.SetColor("_Tint", tint);
+        float gray = (tint.r + tint.g + tint.b) / 3f;
+        mpb.SetColor("_Tint", Color.Lerp(tint, new Color(gray, gray, gray, 1f), neutral));
 
         var rp = new RenderParams(mat)
         {

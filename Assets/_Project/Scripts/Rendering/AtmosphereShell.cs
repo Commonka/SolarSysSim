@@ -16,6 +16,7 @@ public class AtmosphereShell : MonoBehaviour
     [Header("Вид")]
     public float sunIntensity = 8f;
     public float rayleighScale = 1f;
+    [Range(0f, 1f)] public float density = 1f;   // 1 = полная атмосфера, 0 = сорвана (после гигантского удара)
     public float mieScale = 0.4f;
     [Range(0f, 0.99f)] public float mieG = 0.76f;
     [Range(0f, 1f)] public float extinction = 0.8f;
@@ -51,6 +52,7 @@ public class AtmosphereShell : MonoBehaviour
         if (shell == null) { Build(); if (shell == null) return; }
         if (shell.gameObject.activeSelf != show) shell.gameObject.SetActive(show);
         if (!show) return;
+        if (density <= 0.002f) { shell.gameObject.SetActive(false); return; }
         if (body != null && (!body.alive || body.visual == null))
         {
             if (shell != null) shell.gameObject.SetActive(false);   // тело удалено/в слиянии: атмосферу прячем
@@ -70,8 +72,8 @@ public class AtmosphereShell : MonoBehaviour
         mat.SetFloat("_HeightR", heightR);
         mat.SetFloat("_HeightM", heightM);
         mat.SetFloat("_SunIntensity", sunIntensity);
-        mat.SetFloat("_RayleighScale", rayleighScale);
-        mat.SetFloat("_MieScale", mieScale);
+        mat.SetFloat("_RayleighScale", rayleighScale * density);
+        mat.SetFloat("_MieScale", mieScale * density);
         mat.SetFloat("_MieG", mieG);
         mat.SetFloat("_Extinction", extinction);
         mat.SetVector("_BetaR", new Vector4(betaR.x, betaR.y, betaR.z, 0f));

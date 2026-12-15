@@ -21,7 +21,7 @@ public struct DParams
 // Вершины смещаются по лучам из центра, поэтому направление на сфере (по нему шейдеры берут текстуру) сохраняется.
 public class SphereDeformer
 {
-    const int W = 160, H = 80;
+    readonly int W, H;
 
     readonly Transform vis;
     readonly MeshFilter mf;
@@ -32,16 +32,27 @@ public class SphereDeformer
     static double Sm(double x) { x = Math.Clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
     static double Lerp(double a, double b, double t) => a + (b - a) * t;
 
-    public static SphereDeformer Attach(Transform vis)
+    public static SphereDeformer Attach(Transform vis) => Attach(vis, 160, 80, false);
+
+    // w x h: плотность сетки; shareChildren: дети (оболочки, затмения), которые делили старый меш, переходят на новый
+    public static SphereDeformer Attach(Transform vis, int w, int h, bool shareChildren)
     {
         if (vis == null) return null;
         var mf = vis.GetComponent<MeshFilter>();
         if (mf == null) return null;
-        return new SphereDeformer(vis, mf);
+        var prev = mf.sharedMesh;
+        var d = new SphereDeformer(vis, mf, w, h);
+        if (shareChildren && prev != null && d.mesh != null)
+            foreach (var f in vis.GetComponentsInChildren<MeshFilter>(true))
+                if (f != mf && f.sharedMesh == prev) f.sharedMesh = d.mesh;
+        return d;
     }
 
-    SphereDeformer(Transform vis, MeshFilter mf)
+    public Mesh DeformMesh => mesh;
+
+    SphereDeformer(Transform vis, MeshFilter mf, int w, int h)
     {
+        this.W = w; this.H = h;
         this.vis = vis; this.mf = mf;
         int vc = (W + 1) * (H + 1);
         dirs = new Vector3[vc]; verts = new Vector3[vc]; norms = new Vector3[vc];
@@ -144,7 +155,85 @@ public class SphereDeformer
             verts[i] = iq * rel * inv2R;
         }
 
-        // нормали по сетке: поворот по долготе x поворот по широте (на полюсах запасной вариант)
+        RecalcNormals();
+        mesh.SetVertices(verts); mesh.SetNormals(norms);
+        deformed = true;
+    }
+
+    // ===================== «Откушенный» кусок (кинорежим удара) =====================
+    // Локальная система тела, без поворотов: вмятина остаётся на планете и вращается вместе с ней.
+    struct Bite { public Vector3 axis, bu, bv; public float theta, depth, seed; }
+    Bite bite;
+    bool hasBite;
+
+    static float H3(Vector3 p)
+    {
+        float x = Mathf.Repeat(p.x * 0.1031f, 1f), y = Mathf.Repeat(p.y * 0.1031f, 1f), z = Mathf.Repeat(p.z * 0.1031f, 1f);
+        float d = x * (z + 31.32f) + y * (y + 31.32f) + z * (x + 31.32f);
+        x += d; y += d; z += d;
+        return Mathf.Repeat((x + y) * z, 1f);
+    }
+
+    static float N3(Vector3 p)
+    {
+        var i = new Vector3(Mathf.Floor(p.x), Mathf.Floor(p.y), Mathf.Floor(p.z));
+        Vector3 f = p - i;
+        f = new Vector3(f.x * f.x * (3f - 2f * f.x), f.y * f.y * (3f - 2f * f.y), f.z * f.z * (3f - 2f * f.z));
+        float a = H3(i), b = H3(i + Vector3.right), c = H3(i + Vector3.up), d = H3(i + new Vector3(1, 1, 0));
+        float e = H3(i + Vector3.forward), g = H3(i + new Vector3(1, 0, 1)), h = H3(i + new Vector3(0, 1, 1)), k = H3(i + Vector3.one);
+        return Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(a, b, f.x), Mathf.Lerp(c, d, f.x), f.y),
+                          Mathf.Lerp(Mathf.Lerp(e, g, f.x), Mathf.Lerp(h, k, f.x), f.y), f.z);
+    }
+
+    // множитель радиуса (1 = целая поверхность) в направлении d (единичный вектор в системе тела)
+    float BiteFactor(Vector3 d)
+    {
+        if (!hasBite || bite.depth <= 1e-5f) return 1f;
+        float c = Mathf.Clamp(Vector3.Dot(d, bite.axis), -1f, 1f);
+        float th = Mathf.Acos(c);
+        if (th > bite.theta * 1.7f + 0.2f) return 1f;
+        float phi = Mathf.Atan2(Vector3.Dot(d, bite.bv), Vector3.Dot(d, bite.bu));
+        float s = bite.seed;
+        // край как след от зубов: дуги разной ширины
+        float edge = bite.theta * (1f - 0.11f * Mathf.Pow(Mathf.Abs(Mathf.Sin(3f * phi + s)), 0.6f)
+                                      - 0.07f * Mathf.Pow(Mathf.Abs(Mathf.Sin(5f * phi + s * 1.7f)), 0.8f)
+                                      + 0.04f * Mathf.Sin(2f * phi + s * 2.3f));
+        float x = th / Mathf.Max(edge, 1e-3f);
+        float f = 1f;
+        if (x < 1f)
+        {
+            float p = Mathf.Pow(Mathf.Max(0f, 1f - x * x), 0.7f);                       // чаша с крутой стенкой
+            float rough = (N3(d * 7f + new Vector3(s, s * 0.7f, s * 1.3f)) - 0.5f) * 0.10f;
+            f -= bite.depth * Mathf.Clamp01(p + rough * p);
+        }
+        f += 0.03f * bite.depth * Mathf.Exp(-Mathf.Pow((x - 1f) / 0.10f, 2f));        // валик по краю
+        f += 0.018f * bite.depth * Mathf.Exp(-Mathf.Pow((x - 1.20f) / 0.22f, 2f));      // покров выбросов
+        return f;
+    }
+
+    public float RadiusFactorAt(Vector3 dirLocal) => BiteFactor(dirLocal.normalized);
+
+    public void ApplyBite(Vector3 axisLocal, float theta, float depth, float seed)
+    {
+        if (mesh == null) return;
+        Vector3 ax = axisLocal.normalized;
+        Vector3 helper = Mathf.Abs(ax.y) < 0.9f ? Vector3.up : Vector3.right;
+        Vector3 bu = Vector3.Cross(ax, helper).normalized;
+        bite = new Bite { axis = ax, bu = bu, bv = Vector3.Cross(ax, bu), theta = theta, depth = depth, seed = seed };
+        hasBite = true;
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            verts[i] = dirs[i] * (0.5f * BiteFactor(dirs[i]));
+            norms[i] = dirs[i];
+        }
+        RecalcNormals();
+        mesh.SetVertices(verts); mesh.SetNormals(norms);
+        deformed = true;
+    }
+
+    // нормали по сетке: поворот по долготе x поворот по широте (на полюсах запасной вариант)
+    void RecalcNormals()
+    {
         for (int y = 0; y <= H; y++)
             for (int x = 0; x <= W; x++)
             {
@@ -158,9 +247,6 @@ public class SphereDeformer
                 float m = nn.sqrMagnitude;
                 norms[idx] = m > 1e-14f ? nn / Mathf.Sqrt(m) : verts[idx].normalized;
             }
-
-        mesh.SetVertices(verts); mesh.SetNormals(norms);
-        deformed = true;
     }
 
     // Вернуть обычную сферу (в том числе оболочкам-детям, которые делили этот меш)

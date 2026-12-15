@@ -55,8 +55,8 @@ public static class SolarSystemLoader
             color = new Color(1f, 0.85f, 0.5f),
             rotationPeriod = 25.05 * 24.0 * 3600.0,
             axialTilt = 7.25,
-            kind = BodyKind.Star
-
+            kind = BodyKind.Star,
+            temperature = 5772   // К: без этого было 280 К, и блики Солнца получались красными
         });
 
         foreach (var p in planets)

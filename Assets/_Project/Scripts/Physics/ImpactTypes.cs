@@ -23,13 +23,13 @@ public struct ImpactorPreset
 
     public static readonly ImpactorPreset[] All =
     {
-        new ImpactorPreset { name = "Метеорит 50 м",         radiusKm = 0.025,  density = 3000, speedKmS = 18, color = new Color(0.4f,0.4f,0.4f) },
-        new ImpactorPreset { name = "Астероид 1 км",          radiusKm = 0.5,    density = 2700, speedKmS = 20, color = new Color(0.45f,0.42f,0.4f) },
-        new ImpactorPreset { name = "Чиксулуб (10 км)",       radiusKm = 5,      density = 2600, speedKmS = 20, color = new Color(0.35f,0.33f,0.32f) },
-        new ImpactorPreset { name = "Комета 5 км",            radiusKm = 2.5,    density = 600,  speedKmS = 50, color = new Color(0.8f,0.85f,0.9f) },
-        new ImpactorPreset { name = "Тело размером с Луну",   radiusKm = 1737.4, density = 3344, speedKmS = 12, color = new Color(0.7f,0.7f,0.7f) },
-        new ImpactorPreset { name = "Тейя (размер Марса)",    radiusKm = 3389.5, density = 3934, speedKmS = 4,  color = new Color(0.8f,0.4f,0.25f) },
-        new ImpactorPreset { name = "Полу-Земля (R 3200 км)", radiusKm = 3200,  density = 4500, speedKmS = 6, color = new Color(0.55f,0.45f,0.35f) },
-        new ImpactorPreset { name = "Земля-близнец (R 6371)", radiusKm = 6371,  density = 5514, speedKmS = 6, color = new Color(0.45f,0.6f,0.45f) },
+        new ImpactorPreset { name = "Meteorite 50 m",         radiusKm = 0.025,  density = 3000, speedKmS = 18, color = new Color(0.4f,0.4f,0.4f) },
+        new ImpactorPreset { name = "Asteroid 1 km",          radiusKm = 0.5,    density = 2700, speedKmS = 20, color = new Color(0.45f,0.42f,0.4f) },
+        new ImpactorPreset { name = "Chicxulub (10 km)",       radiusKm = 5,      density = 2600, speedKmS = 20, color = new Color(0.35f,0.33f,0.32f) },
+        new ImpactorPreset { name = "Comet 5 km",            radiusKm = 2.5,    density = 600,  speedKmS = 50, color = new Color(0.8f,0.85f,0.9f) },
+        new ImpactorPreset { name = "Moon-sized body",   radiusKm = 1737.4, density = 3344, speedKmS = 12, color = new Color(0.7f,0.7f,0.7f) },
+        new ImpactorPreset { name = "Theia (Mars-sized)",    radiusKm = 3389.5, density = 3934, speedKmS = 4,  color = new Color(0.8f,0.4f,0.25f) },
+        new ImpactorPreset { name = "Half-Earth (R 3200 km)", radiusKm = 3200,  density = 4500, speedKmS = 6, color = new Color(0.55f,0.45f,0.35f) },
+        new ImpactorPreset { name = "Twin Earth (R 6371)", radiusKm = 6371,  density = 5514, speedKmS = 6, color = new Color(0.45f,0.6f,0.45f) },
     };
 }

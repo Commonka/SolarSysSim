@@ -20,6 +20,7 @@ public class PlanetLook
     public Color colA = new Color(0.82f, 0.72f, 0.58f), colB = new Color(0.55f, 0.38f, 0.27f);
     public float jetSpeed = 0.012f, jetBands = 7f, flowCycle = 40f, warp = 0.012f, warpScale = 9f, limb = 0.5f, ovals = 0f;
     public bool storm;
+    public float shear = 0f, chevron = 0f, cloudDetail = 0f, detailScale = 6f, detailSpeed = 0.02f;
     public float stormLon = 0.3f, stormLatDeg = -22f, stormW = 0.13f, stormH = 0.085f, stormSwirl = 3f;
     public Color stormColor = new Color(0.78f, 0.30f, 0.18f);
     public bool rings;
@@ -47,7 +48,11 @@ public static class PlanetLooks
             warpScale = 6f,
             limb = 0.3f,
             haze = new Color(0.95f, 0.80f, 0.50f),
-            hazeStrength = 0.7f
+            hazeStrength = 0.7f,
+            chevron = 0.9f,
+            cloudDetail = 0.38f,
+            detailScale = 4.5f,
+            detailSpeed = 0.035f
         },
         ["Jupiter"] = new PlanetLook
         {
@@ -61,6 +66,10 @@ public static class PlanetLooks
             haze = new Color(0.80f, 0.70f, 0.55f),
             hazeStrength = 0.25f,
             ovals = 0.5f,
+            shear = 0.05f,
+            cloudDetail = 0.14f,
+            detailScale = 9f,
+            detailSpeed = 0.012f,
             storm = true,
             stormLon = 0.30f,
             stormLatDeg = -22f,
@@ -81,6 +90,10 @@ public static class PlanetLooks
             haze = new Color(0.85f, 0.78f, 0.60f),
             hazeStrength = 0.3f,
             ovals = 0f,
+            shear = 0.02f,
+            cloudDetail = 0.08f,
+            detailScale = 8f,
+            detailSpeed = 0.01f,
             storm = true,
             stormLon = 0.65f,
             stormLatDeg = 38f,
@@ -168,6 +181,11 @@ public static class PlanetFX
             m.SetFloat("_WarpScale", look.warpScale);
             m.SetFloat("_LimbDark", look.limb);
             m.SetFloat("_Ovals", look.ovals);
+            m.SetFloat("_Shear", look.shear);
+            m.SetFloat("_Chevron", look.chevron);
+            m.SetFloat("_CloudDetail", look.cloudDetail);
+            m.SetFloat("_DetailScale", look.detailScale);
+            m.SetFloat("_DetailSpeed", look.detailSpeed);
             m.SetFloat("_StormOn", look.storm ? 1f : 0f);
             m.SetFloat("_StormLon", look.stormLon);
             m.SetFloat("_StormLat", look.stormLatDeg * Mathf.Deg2Rad);
