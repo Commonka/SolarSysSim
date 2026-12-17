@@ -3,8 +3,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 // Удар сравнимых тел. Режимы:
-//   Cinematic (по умолчанию): вхождение -> трещины по обеим планетам -> раскол малой планеты на крупные части ->
-//                             взрыв в точке контакта -> плиты большой планеты отлетают по баллистике.
+//   Cinematic (по умолчанию): первое касание -> трещины по обеим планетам (тела не тормозят и не замирают) ->
+//                             обе планеты разлетаются на крупные куски (PlanetShatter.Scatter = true).
 //   Realistic: деформация сфер (SphereDeformer) и океан магмы.
 //   Classic:   плиты по обеим планетам с заменой ядрами (Realistic = false, Cinematic = false).
 // Без разрушения: плавное слияние (меньшее тело втягивается в большее) или разлёт при касательном ударе.
@@ -39,6 +39,9 @@ public class ContactSim
     PhaseKind phase = PhaseKind.Contact;
     bool merged, forceEnd, ownedA, ownedB;
     double elapsed, contactT, tc, v0, vEj, rSmall, maxContactT, debrisEnd, emitAcc;
+    double mA0, mB0, clusterR;
+    Vector3d vA0, vB0;                                    // скорости планет перед слиянием (для импульса осколков)
+    bool fullBreak;                                       // обе планеты полностью разлетаются кусками
     double settleT, settleDur, ra0, rb0, rm, rgEnd, rotP0, tilt0;
     float seed;
     Vector3d posA0, posB0, visOff0, ghostRel;
@@ -221,17 +224,20 @@ public class ContactSim
     void StartHold(Vector3d vcom)
     {
         Vector3d dAB = (b.position - a.position).Normalized;
-        float capAng = (float)Math.Clamp(0.5 + 1.0 * rSmall / a.radius, 0.7, 1.3);
-        var A = PlanetShatter.CreateCap(sim, a, LocalDir(a, dAB), seed, tc, capAng);
+        float capAng = PlanetShatter.Scatter ? Mathf.PI : (float)Math.Clamp(0.5 + 1.0 * rSmall / a.radius, 0.7, 1.3);
+        var A = PlanetShatter.Scatter ? PlanetShatter.CreateChunks(sim, a, LocalDir(a, dAB), seed, tc)
+                                      : PlanetShatter.CreateCap(sim, a, LocalDir(a, dAB), seed, tc, capAng);
+        fullBreak = PlanetShatter.Scatter;
+        if (A != null && fullBreak) A.Outward = true;
         var B = PlanetShatter.CreateChunks(sim, b, LocalDir(b, -dAB), seed + 3.1f, tc);
         if (A == null || B == null) { A?.Dispose(); B?.Dispose(); cine = false; return; }
         shA = A; shB = B;
         shA.impactSpeed = v0; shB.impactSpeed = v0;
+        if (fullBreak) shB.Outward = true;
         shA.OnBurst = SpawnBurst; shB.OnBurst = SpawnBurst;
-        shB.SurfaceFactor = BiteSurfaceFactor;       // осколки малой планеты влетают в чашу, а не зависают над ней
+        if (!PlanetShatter.Scatter) shB.SurfaceFactor = BiteSurfaceFactor;       // осколки малой планеты влетают в чашу (режим «откуса»)
         held = true;
-        holdV = vcom;
-        a.velocity = holdV; b.velocity = holdV;
+        holdV = vcom;                                 // скорости не фиксируем: тела продолжают сближаться без пауз
         breakAt = elapsed + PlanetShatter.BreakTau * tc * PlanetShatter.TimelineScale;
     }
 
@@ -253,21 +259,16 @@ public class ContactSim
             contactDirW = n;
             contactT += dt;
 
-            if (cine && held)
-            {
-                // тела удерживаются в контакте, пока идёт сценарий (трещины, потемнение, раскол)
-                a.velocity = holdV; b.velocity = holdV;
-                Emit(dt, h, n, dist, holdV);
-                return elapsed >= breakAt ? Result.Merge : Result.None;
-            }
+            // кино: сценарий (трещины, потемнение) идёт, пока тела продолжают сближаться; по истечении BreakTau - раскол
+            if (cine && held && elapsed >= breakAt) return Result.Merge;
 
             // Допустимая скорость сближения. Кино: плавно падает почти до нуля к глубине 0.5 радиуса малой планеты.
             double allowed, rate;
             if (cine)
             {
-                double hT = 0.5 * rSmall;
-                allowed = v0 * (0.03 + 0.97 * Math.Pow(1.0 - Sm(h / hT), 1.5));
-                rate = 14.0;
+                double hT = 0.9 * rSmall;
+                allowed = v0 * (0.85 + 0.15 * (1.0 - Sm(h / hT)));      // почти не тормозим: без пауз между фазами
+                rate = 4.0;
             }
             else
             {
@@ -289,7 +290,7 @@ public class ContactSim
             Vector3d vcom = (a.velocity * a.mass + b.velocity * b.mass) / M;
             Emit(dt, h, n, dist, vcom);
 
-            if (cine && !held && (h >= 0.45 * rSmall || (h > 0.15 * rSmall && -vn < 0.08 * v0) || contactT > 2.5 * tc)) StartHold(vcom);
+            if (cine && !held) StartHold(vcom);                       // сценарий стартует с первого касания
             if (cine) return Result.None;
 
             bool deep = dist < 0.30 * rsum;
@@ -319,7 +320,7 @@ public class ContactSim
     {
         if (posBuf == null || dn >= Cap - 6000) return;           // оставляем запас под взрыв
         double act = Math.Min(1.0, h / rSmall);
-        emitAcc += (shatterMode || cine ? 900.0 : 1600.0) / tc * (0.2 + act) * dt;
+        emitAcc += (shatterMode ? 900.0 : cine ? 2600.0 : 1600.0) / tc * (0.2 + act) * dt;
         int count = (int)emitAcc;
         emitAcc -= count;
         if (count <= 0) return;
@@ -334,7 +335,7 @@ public class ContactSim
         Vector3d up = Math.Abs(n.y) < 0.9 ? new Vector3d(0, 1, 0) : new Vector3d(1, 0, 0);
         Vector3d e1 = Vector3d.Cross(n, up).Normalized;
         Vector3d e2 = Vector3d.Cross(n, e1);
-        double sizeK = (shatterMode || cine) ? 0.5 : 1.0;
+        double sizeK = shatterMode ? 0.5 : 1.0;                    // в кино — как в обычном режиме: полный «столб» магмы по линии пересечения
 
         for (int k = 0; k < count; k++)
         {
@@ -476,6 +477,7 @@ public class ContactSim
     public void BeforeMerge()
     {
         ra0 = a.radius; rb0 = b.radius;
+        vA0 = a.velocity; vB0 = b.velocity; mA0 = a.mass; mB0 = b.mass;
         posA0 = a.position; posB0 = b.position;
         rotP0 = a.rotationPeriod; tilt0 = a.axialTilt;
 
@@ -489,6 +491,7 @@ public class ContactSim
             double rho2 = a.radius * a.radius - dA * dA;
             plumeRho = Math.Sqrt(Math.Max(rho2, 0.0));
             plumeC = plumeN * dA;                              // относительно центра a
+            if (fullBreak) return;                             // планета исчезает целиком, шрам не нужен
             MakeScar(a, shellA, matA, b, 1.0);                 // трещины по всей большой планете
             ownedA = matA != null && shellA != null;
             shellA = null;
@@ -521,6 +524,15 @@ public class ContactSim
             b.visual = null;                           // визуал b теперь ведёт PlanetShatter (иначе RemoveBody его удалит)
             shB.AdoptVisual();
             shB.Reanchor(a);
+            if (fullBreak)
+            {
+                shA.SetDrift(vA0 - a.velocity, sim.SimTime); shB.SetDrift(vB0 - a.velocity, sim.SimTime);
+                Vector3d cFix = (posB0 - posA0) * (mB0 / Math.Max(mA0 + mB0, 1.0));      // центр масс неподвижен в системе якоря
+                clusterR = 0.6 * Math.Max(ra0, rb0);
+                int K = 2 * PlanetShatter.ClusterKeep;
+                shA.SetCluster(cFix, clusterR, 0, K, sim.SimTime);
+                shB.SetCluster(cFix, clusterR, PlanetShatter.ClusterKeep, K, sim.SimTime);
+            }
             ghost = null;
             settleT = 0; settleDur = Math.Max(900.0, 3.0 * tc * PlanetShatter.TimelineScale);
             return;
@@ -657,7 +669,7 @@ public class ContactSim
         }
 
         UpdateBite();
-        if (cineBreak && matA != null && shA != null) matA.SetFloat("_HoleAng", shA.ReleaseAngle);   // лавовая чаша на месте оторвавшихся плит
+        if (cineBreak && !fullBreak && matA != null && shA != null) matA.SetFloat("_HoleAng", shA.ReleaseAngle);   // лавовая чаша на месте оторвавшихся плит
         RenderDebris(camPos);
     }
     // Откус: пока отрываются плиты, сама планета получает чашу с крутыми стенками и неровным «надкушенным» краем.
@@ -671,6 +683,7 @@ public class ContactSim
 
     void UpdateBite()
     {
+        if (PlanetShatter.Scatter) return;                             // «откус» только в режиме Scatter = false
         if (!cineBreak || shA == null || a.visual == null) return;
         float rel = shA.ReleaseAngle;
         if (rel < 0.03f) return;
@@ -695,7 +708,7 @@ public class ContactSim
     {
         if (contactStartE < 0) return;
         double ct = (elapsed - contactStartE) / (tc * PlanetShatter.TimelineScale);
-        double sm = Sm(ct / 1.7);
+        double sm = Sm(ct / 0.6);
         float front = (float)(0.12 + (Math.PI + 0.45 - 0.12) * sm);
         float amt = (float)(0.50 + 0.45 * sm);
         SetChar(matA, a, contactDirW, front, amt);
@@ -750,8 +763,10 @@ public class ContactSim
     public void Dispose()
     {
         DetachDeform();
-        if (cine) { shA?.Dispose(); shB?.Dispose(); }          // Classic-ядра остаются на сцене, их не трогаем
-        if (merged) { a.radius = rm; a.visualOffset = Vector3d.zero; }
+        bool keepCluster = cine && merged && fullBreak && ((shA != null && shA.HasCluster) || (shB != null && shB.HasCluster));
+        if (cine && !keepCluster) { shA?.Dispose(); shB?.Dispose(); }   // Classic-ядра остаются на сцене, их не трогаем
+        if (merged) { a.radius = keepCluster ? clusterR : rm; a.visualOffset = Vector3d.zero; }
+        if (merged && fullBreak && !keepCluster) sim.RemoveBody(a);     // иначе a остаётся невидимым якорем нового шарика            // большая планета целиком превратилась в куски
         if (ghost != null) { UnityEngine.Object.Destroy(ghost.gameObject); ghost = null; }
         if (matB != null && !ownedB) UnityEngine.Object.Destroy(matB);
         if (matA != null && !ownedA) UnityEngine.Object.Destroy(matA);

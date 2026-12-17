@@ -12,9 +12,15 @@ public class PlanetShatter
     public static bool Enabled = true;
     public static int TargetPieces = 220;           // Classic
     public static int CapPieces = 220;              // Cinematic: плиты большой планеты
+    public static bool Reaccrete = true;                       // самые крупные куски обеих планет стягиваются в новый «шарик» (без слияния)
+    public static int ClusterKeep = 8;                         // сколько кусков от каждой планеты
+    const double AccStart = 1.8, AccRamp = 1.5, AccPeriod = 2.5, AccSpin = 22.0;   // в единицах времени пролёта tc
+    public static bool Scatter = true;              // Cinematic: обе планеты разлетаются на крупные куски (false: откус + мелкие осколки)
+    public static int ScatterPieces = 28;           // Scatter: крупные плиты коры большой планеты по всей сфере
+    public static int ScatterChunks = 22;           // Scatter: клинья малой планеты
     public static int ChunkPieces = 56;             // Cinematic: части малой планеты (много мелких: планета разрушается полностью)
     public static double TimelineScale = 1.0;       // >1: весь сценарий медленнее
-    public const double BreakTau = 1.0;             // момент раскола (Cinematic), в единицах времени пролёта
+    public const double BreakTau = 0.45;            // момент раскола (Cinematic), в единицах времени пролёта
 
     public enum Kind { Classic, Cap, Chunks }
 
@@ -32,8 +38,8 @@ public class PlanetShatter
     const double CrackEnd = 0.6, DarkStart = 0.15, DarkEnd = 0.95, SwapAt = 1.0, RelStart = 1.05, RelEnd = 1.8;
     const double RiseMin = 0.75, RiseMax = 1.0, TauEnd = RelEnd + RiseMax + 0.05;
     // Cinematic: таймлайн
-    const double CCrackEnd = 0.55, CDarkStart = 0.10, CDarkEnd = 0.90;
-    const double CapRelStart = 1.0, CapRelEnd = 1.45, BusyEnd = 3.2;
+    const double CCrackEnd = 0.40, CDarkStart = 0.03, CDarkEnd = 0.45;
+    const double CapRelStart = BreakTau, CapRelEnd = 0.95, BusyEnd = 3.0;
 
     class Plate
     {
@@ -42,7 +48,8 @@ public class PlanetShatter
         public Vector3 meanL;                       // направление центра в системе планеты
         public float angDist, slack, thick, taper, rnd, maxF;
         public double cLen, disp, riseTau, relTau, size, relSim;
-        public bool built, released, gone, hit;
+        public bool built, released, gone, hit, keeper;
+        public int slot;
         public Transform tr;
         public Mesh mesh;
         public Vector3 tumbleAxis;
@@ -163,10 +170,10 @@ public class PlanetShatter
         => Make(sim, body, contactDirLocal, seed, tcSeconds, Kind.Classic, TargetPieces, Mathf.PI);
 
     public static PlanetShatter CreateCap(SimulationManager sim, CelestialBody body, Vector3 contactDirLocal, float seed, double tcSeconds, float capAng)
-        => Make(sim, body, contactDirLocal, seed, tcSeconds, Kind.Cap, CapPieces, capAng);
+        => Make(sim, body, contactDirLocal, seed, tcSeconds, Kind.Cap, Scatter ? ScatterPieces : CapPieces, capAng);
 
     public static PlanetShatter CreateChunks(SimulationManager sim, CelestialBody body, Vector3 contactDirLocal, float seed, double tcSeconds)
-        => Make(sim, body, contactDirLocal, seed, tcSeconds, Kind.Chunks, ChunkPieces, Mathf.PI);
+        => Make(sim, body, contactDirLocal, seed, tcSeconds, Kind.Chunks, Scatter ? ScatterChunks : ChunkPieces, Mathf.PI);
 
     static PlanetShatter Make(SimulationManager sim, CelestialBody body, Vector3 contactDirLocal, float seed, double tcSeconds,
                               Kind kind, int pieces, float capAng)
@@ -199,11 +206,13 @@ public class PlanetShatter
     GameObject coreGo, driverGo;
     AtmosphereShell atmo;
     float atmoOrig;
+    bool atmoShowOrig = true;
     bool swapped, adopted, skip, finished, disposed;
     int lastFrame = -1, buildPtr;
     double BurstScale => kind == Kind.Chunks ? Math.Clamp(14.0 / Math.Max(n, 1), 0.25, 1.0) : 1.0;
     double heatT0 = -1, lastT = -1, cineTau;
 
+    public bool Outward;                                      // полный разлёт: куски летят от центра планеты без гравитации и тают
     public double impactSpeed = 20.0;                         // км/с, задаёт ContactSim
     public Action<Vector3d, double, int> OnBurst;             // (позиция относительно якоря, размер км, число искр)
     public float ReleaseAngle { get; private set; }           // угол волны отрыва (для лавовой чаши), рад
@@ -219,7 +228,7 @@ public class PlanetShatter
             if (disposed) return false;
             if (kind == Kind.Classic) return !finished;
             if (cineTau < BusyEnd) return true;
-            foreach (var p in plates) if (!p.gone) return true;
+            foreach (var p in plates) if (!p.gone && !(p.keeper && clusDone)) return true;
             return false;
         }
     }
@@ -247,7 +256,8 @@ public class PlanetShatter
         // семена ячеек
         var pts = new Vector3[n];
         var wgt = new float[n];
-        if (chunks)
+        bool scatterCap = kind == Kind.Cap && Scatter;
+        if (chunks || scatterCap)
         {
             Quaternion rr = Quaternion.AngleAxis((float)(rng.NextDouble() * 360.0), RandDir(rng));
             for (int i = 0; i < n; i++)
@@ -305,7 +315,7 @@ public class PlanetShatter
             maxF[lab[v]] = Mathf.Max(maxF[lab[v]], sc1[v] - sc2[v]);
         }
 
-        float thMin = chunks ? 0.80f : 0.025f, thMax = chunks ? 0.92f : 0.06f;
+        float thMin = chunks ? 0.80f : (scatterCap ? 0.14f : 0.025f), thMax = chunks ? 0.92f : (scatterCap ? 0.26f : 0.06f);
         float tpMin = chunks ? 0.30f : 0.25f, tpMax = chunks ? 0.45f : 0.45f;
         for (int i = 0; i < n; i++)
         {
@@ -337,9 +347,8 @@ public class PlanetShatter
         coreMat.SetFloat("_InteriorOnly", 1f);
         coreMat.SetFloat("_Heat", 1f);
 
-        if (kind != Kind.Chunks)
-            foreach (var a in UnityEngine.Object.FindObjectsByType<AtmosphereShell>())
-                if (a.bodyName == body.name) { atmo = a; atmoOrig = a.sunIntensity; }
+        foreach (var a in UnityEngine.Object.FindObjectsByType<AtmosphereShell>())
+            if (a.bodyName == body.name) { atmo = a; atmoOrig = a.sunIntensity; }
 
         driverGo = new GameObject("PlanetShatterDriver");
         var drv = driverGo.AddComponent<PlanetShatterDriver>();
@@ -482,6 +491,29 @@ public class PlanetShatter
         anchor = newAnchor;
     }
 
+    // Импульс: после слияния якорь движется со скоростью центра масс, а каждая из планет имела свою.
+    // drift — скорость планеты относительно якоря (км/с); части сохраняют её до отрыва и уносят с собой.
+    Vector3d drift; double driftT0 = -1;
+    Vector3d clusC; double clusRc, tAcc; int clusSlot0, clusK; bool clusOn, clusSel, clusDone;
+    public void SetDrift(Vector3d v, double simT) { drift = v; driftT0 = simT; }
+    // cC — центр масс системы относительно якоря (он неподвижен в системе якоря), Rc — радиус нового шарика
+    public void SetCluster(Vector3d cC, double Rc, int slot0, int K, double simT)
+    {
+        clusOn = Reaccrete && Outward && kind == Kind.Chunks;
+        clusC = cC; clusRc = Rc; clusSlot0 = slot0; clusK = Math.Max(K, 1);
+        tAcc = simT + AccStart * unit * TimelineScale;
+    }
+    public bool HasCluster
+    {
+        get
+        {
+            if (disposed || !clusOn || !clusSel) return false;
+            foreach (var p in plates) if (p.keeper && !p.gone) return true;
+            return false;
+        }
+    }
+    Vector3d DriftOffset(double simT) => driftT0 >= 0 ? drift * Math.Max(0.0, simT - driftT0) : new Vector3d(0, 0, 0);
+
     public void AdoptVisual() { adopted = true; }   // визуал тела больше не обновляет симуляция
     public void Skip() { skip = true; }
 
@@ -498,6 +530,7 @@ public class PlanetShatter
     {
         if (disposed) return;
         disposed = true;
+        if (atmo != null && kind == Kind.Chunks && swapped) atmo.show = atmoShowOrig;
         foreach (var p in plates)
         {
             if (p.tr != null) UnityEngine.Object.Destroy(p.tr.gameObject);
@@ -519,11 +552,20 @@ public class PlanetShatter
 
         double GM = G * anchor.mass;
         double Ra = Math.Max(anchor.radius, 1.0);
-        Vector3d relPos = offset + V(qBase * p.meanL) * p.cLen;
+        Vector3d relPos = offset + V(qBase * p.meanL) * p.cLen + DriftOffset(sim.SimTime);
         p.rel = relPos; p.q = qBase;
-        Vector3d spinV = Vector3d.Cross(V(spinAxis * spinW), relPos - offset);   // скорость вращения самой планеты, км/с
+        Vector3d spinV = Vector3d.Cross(V(spinAxis * spinW), V(qBase * p.meanL) * p.cLen);   // скорость вращения самой планеты, км/с
 
-        if (kind == Kind.Chunks)
+        if (kind == Kind.Chunks && Outward)
+        {
+            // полный разлёт: каждый кусок улетает от центра своей планеты (реализм не нужен, нужно эффектно)
+            Vector3d outA = V(qBase * p.meanL);
+            Vector3d dirO = (outA + V(RandDir(rng)) * 0.45).Normalized;
+            p.vel = dirO * (impactSpeed * (0.14 + 0.30 * rng.NextDouble())) + spinV * 0.3 + drift;   // + собственный импульс планеты
+            p.mode = 0;
+            OnBurst?.Invoke(p.rel, p.size, Math.Max(30, (int)(200 * BurstScale)));
+        }
+        else if (kind == Kind.Chunks)
         {
             // части малой планеты: продолжают лететь к большой с разбросом
             Vector3d nAB = offset.SqrMagnitude > 0 ? offset.Normalized : new Vector3d(0, 1, 0);
@@ -538,10 +580,11 @@ public class PlanetShatter
             Vector3d radial = relPos.Normalized;
             double vesc = Math.Sqrt(2.0 * GM / Ra);
             Vector3d nW = V(qBase * contactL);
-            double frac = capAng > 0f ? Math.Min(1.0, p.angDist / capAng) : 0.0;
+            double frac = Scatter ? 0.3 : (capAng > 0f ? Math.Min(1.0, p.angDist / capAng) : 0.0);
             double roll = rng.NextDouble();
             double pEsc = 0.05 + 0.40 * (1.0 - frac), pOrb = 0.18;
-            Vector3d dir = (radial * 0.85 + nW * 0.45 + V(RandDir(rng)) * 0.30).Normalized;
+            Vector3d dir = Scatter ? (radial * 1.0 + nW * 0.10 + V(RandDir(rng)) * 0.35).Normalized
+                                   : (radial * 0.85 + nW * 0.45 + V(RandDir(rng)) * 0.30).Normalized;
             if (roll < pEsc)
             {
                 p.mode = 1;
@@ -564,9 +607,55 @@ public class PlanetShatter
         p.w = spinAxis * spinW + RandDir(rng) * (0.00004f + 0.0006f * (float)rng.NextDouble());
     }
 
+    // Притяжение крупных кусков друг к другу: пружина-«магнит» к своему месту на поверхности нового шарика + выравнивание
+    // куска наружной гранью наружу. Без слияния — куски остаются отдельными телами.
+    void FlyKeeper(Plate p, double dt, double simT)
+    {
+        double span = unit * TimelineScale;
+        double u = (simT - tAcc) / (AccRamp * span);
+        double g = Sm(u);
+        double w0 = 2.0 * Math.PI / (AccPeriod * span);
+        double wc = 2.0 * Math.PI / (AccSpin * span);
+        Vector3 ax = new Vector3(0.3f, 1f, 0.2f).normalized;
+        Vector3 dirT = Quaternion.AngleAxis(Mathf.Rad2Deg * (float)(wc * (simT - tAcc)), ax) * Fib(p.slot, clusK);
+        Vector3d T = clusC + V(dirT) * clusRc;
+        Vector3d Tv = Vector3d.Cross(V(ax * (float)wc), T - clusC);
+        if (dt > 0)
+        {
+            double w = w0 * g;
+            if (u >= 1.0 && w0 * dt > 5.0) { p.rel = T; p.vel = Tv; }
+            else
+            {
+                int steps = (int)Math.Clamp(Math.Ceiling(dt * w0 * 10.0), 1.0, 400.0);
+                double h = dt / steps;
+                for (int k = 0; k < steps; k++)
+                {
+                    Vector3d acc = (p.rel - T) * (-w * w) + (p.vel - Tv) * (-2.0 * 0.8 * w);
+                    p.vel = p.vel + acc * h;
+                    p.rel = p.rel + p.vel * h;
+                }
+            }
+            float kq = 1f - Mathf.Exp(-(float)(dt * g / (0.5 * span)));
+            Vector3 curOut = p.q * p.meanL;
+            Quaternion want = Quaternion.FromToRotation(curOut, dirT) * p.q;
+            p.q = Quaternion.Slerp(p.q, want, kq);
+            p.w *= (1f - kq);
+        }
+    }
+
     void Fly(Plate p, double dt, double GM, double Ra, double simT)
     {
-        if (simT - p.relSim > LifeMaxSec) { Kill(p); return; }
+        if (!p.keeper && simT - p.relSim > LifeMaxSec) { Kill(p); return; }
+        if (Outward && kind == Kind.Chunks)
+        {
+            if (p.keeper && clusOn && simT >= tAcc) { FlyKeeper(p, dt, simT); return; }
+            if (p.keeper) { p.rel = p.rel + p.vel * dt; return; }
+            double age = simT - p.relSim, life = 9.0 * unit, fade = 6.0 * unit;
+            if (age > life) { Kill(p); return; }
+            p.scale = (float)(1.0 - Sm((age - fade) / (life - fade)));
+            p.rel = p.rel + p.vel * dt;
+            return;
+        }
         double r = Math.Max(p.rel.Magnitude, 1.0);
         double sub = 0.04 * Math.Sqrt(r * r * r / GM);
         int steps = (int)Math.Clamp(Math.Ceiling(dt / sub), 1.0, 200.0);
@@ -724,6 +813,21 @@ public class PlanetShatter
         {
             swapped = true;                                   // планета заменяется своими осколками
             if (vis != null) vis.gameObject.SetActive(false);
+            if (atmo != null) { atmoShowOrig = atmo.show; atmo.show = false; }      // голубой круг атмосферы не должен остаться
+        }
+
+        if (clusOn && !clusSel && t >= tAcc)
+        {
+            clusSel = true;
+            var list = plates.FindAll(q => !q.gone && q.released);
+            list.Sort((x, y) => y.size.CompareTo(x.size));
+            for (int i = 0; i < list.Count && i < ClusterKeep; i++) { list[i].keeper = true; list[i].slot = clusSlot0 + i; }
+        }
+        if (clusSel && !clusDone && t >= tAcc + (AccRamp + 2.0 * AccPeriod) * unit * TimelineScale)
+        {
+            bool rest = false;
+            foreach (var q in plates) if (!q.gone && !q.keeper) { rest = true; break; }
+            if (!rest) clusDone = true;
         }
 
         double relF = -1.0;
@@ -750,7 +854,7 @@ public class PlanetShatter
             if (p.gone || p.tr == null) continue;
             if (!p.released)
             {
-                Vector3d rel = offset + V(qBase * p.meanL) * p.cLen;
+                Vector3d rel = offset + V(qBase * p.meanL) * p.cLen + DriftOffset(t);
                 p.tr.position = ((aPos + rel - cam) * 0.001).ToVector3();
                 p.tr.rotation = qBase;
             }
